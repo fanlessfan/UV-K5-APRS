@@ -468,7 +468,9 @@ static uint32_t am_now_ms(void)
 
 typedef struct {
     const am_profile_t *p;
-    uint32_t next;      /* SysTick VAL deadline of next bit edge */
+    uint32_t next;      /* monotonic-cycle deadline of next bit edge */
+    uint32_t lastVal;   /* last SysTick VAL seen (wrap detection) */
+    uint32_t wraps;     /* SysTick wraps since TX start */
     uint8_t  space, ones;
     bool     err;
 } am_tx_t;
@@ -485,17 +487,30 @@ static void am_set_tone(am_tx_t *t)
         (uint16_t)(BK4819_REG_70_ENABLE_TONE1 | (v << 8)));
 }
 
-/* Wait until the next bit edge. VAL counts down from 480000, one bit is
- * 40000 cycles at 48 MHz. Iteration-guarded: a frozen clock aborts. */
+/* Monotonic cycle count built from the down-counting SysTick VAL
+ * (480000 cycles = 10 ms at 48 MHz). Polled every bit (0.83 ms), so
+ * wrap detection cannot miss. A raw VAL deadline is NOT usable: once
+ * the deadline wraps past 0, next-VAL goes positive-large and a
+ * "wait while negative" test exits immediately, firing a burst of
+ * zero-duration bits and destroying the frame (the K1 modulator uses
+ * a monotonic clock for exactly this reason). */
+static uint32_t am_tx_cycles(am_tx_t *t)
+{
+    uint32_t v = SysTick->VAL;
+    if (v > t->lastVal) t->wraps++;
+    t->lastVal = v;
+    return t->wraps * 480000u + (480000u - v);
+}
+
+/* Wait until the next bit edge; one bit is 40000 cycles at 48 MHz.
+ * Iteration-guarded: a frozen clock aborts instead of holding TX. */
 static void am_wait_bit(am_tx_t *t)
 {
     uint32_t guard = 0;
-    while ((int32_t)(t->next - SysTick->VAL) < 0 ||
-           (int32_t)(t->next - SysTick->VAL) > 480000) {
+    while ((int32_t)(am_tx_cycles(t) - t->next) < 0) {
         if (++guard > 400000u) { t->err = true; return; }
     }
-    t->next -= 40000u;
-    if ((int32_t)t->next < 0) t->next += 480000u;
+    t->next += 40000u;
 }
 
 static void am_send_bit(am_tx_t *t, uint8_t b)
@@ -518,10 +533,14 @@ static void am_send_byte(am_tx_t *t, uint8_t v, bool stuff)
     }
 }
 
+static void am_rx_stop(void);
+
 /* One frame on the air on the TX VFO, then back to RX. Caller checked
- * the profile is complete and TX is allowed. Returns false on abort. */
+ * the profile is complete and TX is allowed. Returns false on abort.
+ * Callers re-arm RX (am_rx_arm) after every call, success or not. */
 static bool am_transmit(const am_profile_t *p, const uint8_t *frame, uint8_t n)
 {
+    am_rx_stop();   /* FSK engine (REG_58/59) must not share the modulator */
     RADIO_PrepareTX();
     if (gCurrentFunction != FUNCTION_TRANSMIT)
         return false;
@@ -533,7 +552,8 @@ static bool am_transmit(const am_profile_t *p, const uint8_t *frame, uint8_t n)
     BK4819_EnterTxMute();
     BK4819_EnableTXLink();
     SYSTEM_DelayMs(50);
-    am_tx_t t = { p, SysTick->VAL, 0, 0, false };
+    am_tx_t t = { p, 0, SysTick->VAL, 0, 0, 0, false };
+    t.next = am_tx_cycles(&t) + 40000u;       /* first edge one bit out */
     am_set_tone(&t);                          /* mark */
     BK4819_ExitTxMute();
     for (uint16_t i = 0; i < (uint16_t)(40u + n + 3u) && !t.err; i++)
