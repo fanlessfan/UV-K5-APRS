@@ -965,8 +965,10 @@ static void am_edit_key(am_state_t *s, KEY_Code_t key, bool pressed, uint32_t no
     }
     if (key == KEY_MENU) { am_edit_commit(s); return; }
     if (key == KEY_STAR) {
-        s->mode = (uint8_t)((s->mode + 1u) % (s->item == AM_ITEM_MSG ? 3u : 2u));
-        if (s->mode == 1 && s->item != AM_ITEM_MSG) s->mode = 2;
+        if (s->item == AM_ITEM_MSG)
+            s->mode = (uint8_t)((s->mode + 1u) % 3u);   /* ABC/abc/123 */
+        else
+            s->mode = s->mode == 2 ? 0 : 2;             /* ABC/123 toggle */
         s->dirty = true;
         return;
     }
