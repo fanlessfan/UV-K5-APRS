@@ -304,9 +304,9 @@ static uint8_t am_is_ui(const uint8_t *f, uint16_t n)
 }
 
 #ifdef APRSMSG_DIAG
-static uint16_t am_diag_irq, am_diag_words;
+static uint16_t am_diag_irq, am_diag_words, am_diag_polls, am_diag_carrier;
 static uint8_t am_diag_sync, am_diag_full, am_diag_fin, am_diag_frames,
-               am_diag_fcsfail;
+               am_diag_fcsfail, am_diag_variant, am_diag_phase;
 #endif
 
 static uint16_t am_hdlc_bit(am_hdlc_t *m, uint8_t level)
@@ -632,20 +632,65 @@ static bool am_transmit(const am_profile_t *p, const uint8_t *frame, uint8_t n)
 
 static void am_rx_arm(void)
 {
+#ifdef APRSMSG_DIAG
+    /* Diag variants (key * cycles, counters reset):
+     * 0 reference FFSK 1200/1800
+     * 1 FFSK 1200/2400 (RX mode/BW 100)
+     * 2 FSK 1.2K (RX mode/BW 000)
+     * 3 reference + speaker amp on + REG_48 AF gain max (hear AFSK)
+     * 4 reference + REG_30 = 0xC1FE stock idle value
+     * 5 reference + 4-byte sync 0xFEFEFEFE, preamble/sync len 0x68 */
+    if (am_diag_variant == 3u) {
+        BK4819_WriteRegister(BK4819_REG_48, (11u << 12) | (58u << 4) | 8u);
+        AUDIO_AudioPathOn();
+        gEnableSpeaker = true;
+    } else {
+        BK4819_WriteRegister(BK4819_REG_48, (11u << 12) |
+            (gEeprom.VOLUME_GAIN << 4) | gEeprom.DAC_GAIN);
+        AUDIO_AudioPathOff();
+        gEnableSpeaker = false;
+    }
+    if (am_diag_variant == 4u)
+        BK4819_WriteRegister(BK4819_REG_30, 0xC1FE);
+#endif
     BK4819_WriteRegister(BK4819_REG_70, (1u << 15) | (1u << 7) | 96u);
     BK4819_WriteRegister(BK4819_REG_71, AM_F_SPACE);
     BK4819_WriteRegister(BK4819_REG_72, AM_F_MARK);
+#ifdef APRSMSG_DIAG
+    {
+        uint8_t mode = am_diag_variant == 1u ? 4u :
+                       am_diag_variant == 2u ? 0u : 7u;
+        BK4819_WriteRegister(BK4819_REG_58,
+            (uint16_t)((1u << 13) | (mode << 10) | (3u << 8) |
+                       (3u << 6) | (mode == 7u ? 1u : mode) << 1 | 1u));
+    }
+#else
     BK4819_WriteRegister(BK4819_REG_58,
         (1u << 13) | (7u << 10) | (3u << 8) | (3u << 6) | (1u << 1) | 1u);
+#endif
     BK4819_WriteRegister(BK4819_REG_5A, 0xFEFE);  /* NRZI flag-run sync */
+#ifdef APRSMSG_DIAG
+    if (am_diag_variant == 5u)
+        BK4819_WriteRegister(BK4819_REG_5B, 0xFEFE);
+#endif
     BK4819_WriteRegister(BK4819_REG_5C, 0xAA30);  /* engine CRC off */
     BK4819_WriteRegister(BK4819_REG_5D, (uint16_t)(239u << 8));
     BK4819_WriteRegister(BK4819_REG_5E, (64u << 3) | 4u);
     uint16_t mask = BK4819_ReadRegister(BK4819_REG_3F);
     BK4819_WriteRegister(BK4819_REG_3F, (uint16_t)(mask | AM_RX_IRQ_MASK));
-    BK4819_WriteRegister(BK4819_REG_02, 0);
-    BK4819_WriteRegister(BK4819_REG_59, 0x4000);  /* clear RX FIFO */
-    BK4819_WriteRegister(BK4819_REG_59, 0x1000);  /* FSK RX enable */
+    /* No REG_02 clear here: the proven reference arm does not write
+     * it, and stock CheckRadioInterrupts clears before reading, so
+     * a write may do more than clear the IRQ pin. */
+#ifdef APRSMSG_DIAG
+    if (am_diag_variant == 5u) {
+        BK4819_WriteRegister(BK4819_REG_59, 0x4068);
+        BK4819_WriteRegister(BK4819_REG_59, 0x1068);
+    } else
+#endif
+    {
+        BK4819_WriteRegister(BK4819_REG_59, 0x4000);  /* clear RX FIFO */
+        BK4819_WriteRegister(BK4819_REG_59, 0x1000);  /* FSK RX enable */
+    }
 }
 
 static void am_rx_stop(void)
@@ -691,7 +736,9 @@ static uint16_t am_rx_poll(am_hdlc_t *h, bool *busy, bool *capturing,
     uint16_t raw = BK4819_ReadRegister(BK4819_REG_02);
     uint16_t bits = raw & AM_RX_IRQ_MASK;
 #ifdef APRSMSG_DIAG
-    if (raw) am_diag_irq = raw;
+    am_diag_polls++;
+    if (BK4819_GetRSSI_dBm() > -100) am_diag_carrier++;
+    am_diag_irq = (uint16_t)(am_diag_irq | raw);
     if (bits & (1u << 1)) am_diag_sync++;
     if (bits & (1u << 12)) am_diag_full++;
     if (bits & (1u << 13)) am_diag_fin++;
@@ -806,9 +853,13 @@ static void am_draw(am_state_t *s)
         am_line(6, "6/EXIT back");
     } else {
 #ifdef APRSMSG_DIAG
-        /* D sNN aNN wNN / oNN fNN rNNN: sync, almost-full, FIFO
-         * words, frames ok, FCS fail (mod 100), RSSI dBm. Own row
-         * is replaced by the second diag line in this build. */
+        /* Diag v2, * cycles variant 0-5 (counters reset):
+         * line0: D<variant> sNN aNN wNN  sync/almost-full/FIFO words
+         * line1: oNN fNN r-108          frames/FCS fail/RSSI dBm
+         * line2: iXXXX pNN cNN          REG_02 OR-latch hex,
+         *        poll count mod 100 (loop alive), carrier polls
+         *        (RSSI > -100 dBm) mod 100
+         * Own+Dest rows replaced; Dest value is in the profile. */
         {
             const uint8_t vals[5] = {
                 am_diag_sync, am_diag_full, (uint8_t)am_diag_words,
@@ -816,7 +867,8 @@ static void am_draw(am_state_t *s)
             const char labels[6] = "sawof";
             for (uint8_t line = 0; line < 2u; line++) {
                 char *o = buf;
-                if (!line) o = am_put(o, "D ");
+                if (!line) { *o++ = 'D'; *o++ = (char)('0' + am_diag_variant);
+                             *o++ = ' '; }
                 for (uint8_t i = 0; i < 3u; i++) {
                     uint8_t idx = (uint8_t)(line * 3u + i);
                     if (idx < 5u) {
@@ -834,6 +886,29 @@ static void am_draw(am_state_t *s)
                 }
                 *o = 0;
                 am_line(line, buf);
+            }
+            {
+                char *o = buf;
+                *o++ = 'i';
+                for (int8_t sh = 12; sh >= 0; sh = (int8_t)(sh - 4)) {
+                    uint8_t d = (uint8_t)((am_diag_irq >> sh) & 0xFu);
+                    *o++ = (char)(d < 10u ? '0' + d : 'A' + (int)d - 10);
+                }
+                *o++ = ' '; *o++ = 'p';
+                o = am_put2(o, (uint8_t)(am_diag_polls % 100u));
+                *o++ = ' '; *o++ = 'c';
+                o = am_put2(o, (uint8_t)(am_diag_carrier % 100u));
+                /* readback pair, alternating each redraw phase */
+                *o++ = ' ';
+                uint16_t rb = BK4819_ReadRegister(
+                    am_diag_phase ? BK4819_REG_59 : BK4819_REG_58);
+                *o++ = am_diag_phase ? '9' : '8';
+                for (int8_t sh = 12; sh >= 0; sh = (int8_t)(sh - 4)) {
+                    uint8_t d = (uint8_t)((rb >> sh) & 0xFu);
+                    *o++ = (char)(d < 10u ? '0' + d : 'A' + (int)d - 10);
+                }
+                *o = 0;
+                am_line(2, buf);
             }
         }
 #else
@@ -875,7 +950,7 @@ static void am_draw(am_state_t *s)
             }
             *o = 0;
 #ifdef APRSMSG_DIAG
-            if (i == 0u) continue;
+            if (i < 2u) continue;
 #endif
             if (i < 6u)
                 am_line((uint8_t)(1u + i), buf);
@@ -1167,6 +1242,16 @@ static void am_main_key(am_state_t *s, KEY_Code_t key, uint32_t now)
         return;
     }
     switch (key) {
+#ifdef APRSMSG_DIAG
+    case KEY_STAR:
+        am_diag_variant = (uint8_t)((am_diag_variant + 1u) % 6u);
+        am_diag_irq = am_diag_words = am_diag_polls = am_diag_carrier = 0;
+        am_diag_sync = am_diag_full = am_diag_fin =
+            am_diag_frames = am_diag_fcsfail = 0;
+        s->capturing = false;
+        am_rx_arm();
+        break;
+#endif
     case KEY_UP:
         s->item = s->item ? (uint8_t)(s->item - 1u) : AM_ITEM_COUNT - 1u;
         break;
@@ -1342,7 +1427,8 @@ void APP_RunAprsMsg(void)
 #ifdef APRSMSG_DIAG
         {
             static uint8_t diagTick;
-            if (++diagTick >= 50u) { diagTick = 0; s.dirty = true; }
+            if (++diagTick >= 50u) { diagTick = 0; s.dirty = true;
+                am_diag_phase ^= 1u; }
         }
 #endif
         if (s.dirty) am_draw(&s);

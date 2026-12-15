@@ -6,10 +6,18 @@ into one modal screen, because the K5 V1 has no overlay app system.
 
 **Status: TX proven on air (TH-D75 decodes); RX under debug.**
 Diag build `dist/f4hwn-aprsmsg-diag.packed.bin` (VOX off in that
-build only) shows RX counters on the main screen:
-`D sNN aNN wNN` / `oNN fNN rNNN` = FSK syncs, FIFO almost-fulls,
-FIFO words drained, frames decoded, FCS failures, RSSI dBm;
-green LED lights on sync without debounce in the diag build.
+build only) shows RX counters on the main screen; green LED lights
+on sync without debounce. **Key `*` cycles RX variants 0-5**
+(counters reset each press): 0 = reference FFSK 1200/1800,
+1 = FFSK 1200/2400, 2 = FSK 1.2K, 3 = reference + speaker on +
+AF gain max (AFSK should be audible), 4 = reference +
+REG_30=0xC1FE, 5 = reference + 4-byte sync. Lines:
+`D<variant> sNN aNN wNN` / `oNN fNN r-108` /
+`iXXXX pNN cNN 8XXXX` = FSK syncs, FIFO almost-fulls, FIFO words
+drained, frames decoded, FCS failures, RSSI dBm, REG_02 raw
+OR-latch hex, poll count mod 100 (loop alive), carrier polls
+(RSSI > -100 dBm) mod 100, REG_58 readback hex (alternates
+`9XXXX` = REG_59).
 
 ## Open / close
 
