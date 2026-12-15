@@ -599,34 +599,46 @@ static void am_rx_stop(void)
     BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
 }
 
+/* Drain FIFO words into HDLC. Returns frame length when a good UI
+ * frame completes. Reading past the valid remainder feeds idle bits
+ * after the closing flag, which the flag hunt discards. */
+static uint16_t am_rx_drain(am_hdlc_t *h, uint8_t words)
+{
+    uint16_t done = 0;
+    while (words--) {
+        uint16_t w = BK4819_ReadRegister(BK4819_REG_5F);
+        for (uint8_t half = 0; half < 2u; half++) {
+            uint8_t byte = (uint8_t)(half ? (w >> 8) : w);
+            for (int8_t i = 7; i >= 0; i--) {   /* modem MSB first */
+                uint16_t d = am_hdlc_bit(h, (uint8_t)((byte >> i) & 1u));
+                if (d) done = d;
+            }
+        }
+    }
+    return done;
+}
+
 /* Poll the FSK FIFO; feed bits to HDLC. Returns frame length (FCS
  * stripped, frame in h->buf) when a good UI frame completes.
- * *busy is true while a capture is in progress (green LED, deferral). */
+ * *busy is true while a capture is in progress (green LED, deferral).
+ * *captureStart is the last FIFO activity time: a normal APRS frame
+ * ends long before the 240-byte capture fills, so RX_FINISHED never
+ * fires and the frame tail stays in the FIFO until the caller's
+ * inactivity timeout drains it. */
 static uint16_t am_rx_poll(am_hdlc_t *h, bool *busy, bool *capturing,
                            uint32_t *captureStart)
 {
     uint16_t bits = BK4819_ReadRegister(BK4819_REG_02) & AM_RX_IRQ_MASK;
     if (!bits) { *busy = *capturing; return 0; }
     BK4819_WriteRegister(BK4819_REG_02, 0);
+    *captureStart = am_now_ms();
     if (bits & (1u << 1)) {           /* sync: flag run seen */
         *capturing = true;
-        *captureStart = am_now_ms();
         h->haveLast = false;
     }
     uint16_t done = 0;
-    if (bits & ((1u << 12) | (1u << 13))) {
-        uint8_t words = (bits & (1u << 13)) ? 8u : 4u;
-        while (words--) {
-            uint16_t w = BK4819_ReadRegister(BK4819_REG_5F);
-            for (uint8_t half = 0; half < 2u; half++) {
-                uint8_t byte = (uint8_t)(half ? (w >> 8) : w);
-                for (int8_t i = 7; i >= 0; i--) {   /* modem MSB first */
-                    uint16_t d = am_hdlc_bit(h, (uint8_t)((byte >> i) & 1u));
-                    if (d) done = d;
-                }
-            }
-        }
-    }
+    if (bits & ((1u << 12) | (1u << 13)))
+        done = am_rx_drain(h, (bits & (1u << 13)) ? 8u : 4u);
     if (bits & (1u << 13)) {          /* capture finished: re-arm */
         *capturing = false;
         am_rx_arm();
@@ -1109,6 +1121,16 @@ void APP_RunAprsMsg(void)
     s.dirty = true;
 
     BACKLIGHT_TurnOn();
+    /* Receiver must park on the TX VFO: freeze dual watch (the modal
+     * loop blocks the timeslice that would retune, but entry state
+     * may be parked on the other VFO or in power save) and set up
+     * RX registers on that VFO before arming the FSK engine. */
+    gScheduleDualWatch = false;
+    gDualWatchActive = false;
+    gRxVfo = gTxVfo;
+    gCurrentVfo = gTxVfo;
+    gRxVfoIsActive = true;
+    RADIO_SetupRegisters(true);
     AUDIO_AudioPathOff();
     BK4819_SetAF(BK4819_AF_MUTE);
     am_rx_arm();
@@ -1125,8 +1147,17 @@ void APP_RunAprsMsg(void)
             am_on_rx(&s, &r);
         }
         if (s.capturing &&
-            (int32_t)(am_now_ms() - s.captureStart) > 3000) {
-            s.capturing = false;      /* stuck capture: re-arm */
+            (int32_t)(am_now_ms() - s.captureStart) > 300) {
+            /* Carrier ended before the 240-byte capture filled:
+             * drain the FIFO remainder (closing flag + FCS live
+             * there), then re-arm. */
+            s.capturing = false;
+            uint16_t done2 = am_rx_drain(&s.hdlc, 8);
+            if (done2) {
+                am_rx_t r;
+                am_parse_frame(&s.p, s.hdlc.buf, done2, &r);
+                am_on_rx(&s, &r);
+            }
             am_rx_arm();
         }
         /* green = RX only, debounced like the K1: 4 busy slots + hold.
