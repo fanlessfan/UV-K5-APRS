@@ -16,6 +16,7 @@ ENABLE_PWRON_PASSWORD           ?= 0
 ENABLE_DTMF_CALLING             ?= 0
 ENABLE_FLASHLIGHT               ?= 1
 ENABLE_APRS_MSG                 ?= 1
+ENABLE_APRS_MSG_DIAG            ?= 0
 
 # ---- CUSTOM MODS ----
 ENABLE_SPECTRUM                 ?= 0
@@ -441,6 +442,9 @@ ifeq ($(ENABLE_FLASHLIGHT),1)
 endif
 ifeq ($(ENABLE_APRS_MSG),1)
 	CFLAGS  += -DENABLE_APRS_MSG
+endif
+ifeq ($(ENABLE_APRS_MSG_DIAG),1)
+	CFLAGS  += -DAPRSMSG_DIAG
 endif
 ifeq ($(ENABLE_UART_RW_BK_REGS),1)
 	CFLAGS  += -DENABLE_UART_RW_BK_REGS

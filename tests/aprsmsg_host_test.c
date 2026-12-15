@@ -127,6 +127,40 @@ int main(void)
     CHECK(am_multitap(2, 0, 1) == 'a');
     CHECK(am_multitap(5, 0, 2) == '5');
 
+    /* retry state machine: send at t=0, retryAt=30 s, giveUp=135 s */
+    CHECK(am_retry_decision(0, 30000, 135000, 1, false) == AM_RETRY_NONE);
+    CHECK(am_retry_decision(29999, 30000, 135000, 1, false) == AM_RETRY_NONE);
+    CHECK(am_retry_decision(30000, 30000, 135000, 1, false) == AM_RETRY_TX);
+    CHECK(am_retry_decision(60000, 60000, 135000, 2, false) == AM_RETRY_TX);
+    CHECK(am_retry_decision(90000, 90000, 135000, 3, false) == AM_RETRY_TX);
+    /* busy channel defers, but only up to AM_RETRY_DEFER_MS */
+    CHECK(am_retry_decision(30000, 30000, 135000, 1, true) == AM_RETRY_NONE);
+    CHECK(am_retry_decision(34999, 30000, 135000, 1, true) == AM_RETRY_NONE);
+    CHECK(am_retry_decision(35000, 30000, 135000, 1, true) == AM_RETRY_TX);
+    /* hard cap: 4 transmissions, then give up even before giveUpAt */
+    CHECK(am_retry_decision(120000, 120000, 135000, 4, false) == AM_RETRY_GIVEUP);
+    /* give-up time reached */
+    CHECK(am_retry_decision(135000, 120000, 135000, 2, false) == AM_RETRY_GIVEUP);
+    /* 32-bit ms wraparound still compares correctly */
+    CHECK(am_retry_decision(1000, 0xFFFFF000u, 0x00020000u, 1, false) == AM_RETRY_TX);
+
+    /* message-number clamp + wait-status formatting */
+    CHECK(am_clamp_num(0) == 1 && am_clamp_num(100) == 1 &&
+          am_clamp_num(255) == 1 && am_clamp_num(7) == 7 &&
+          am_clamp_num(99) == 99);
+    {
+        char st[24];
+        am_format_wait(st, 7, 1);
+        CHECK(strcmp(st, "wait ack07 try1/4") == 0);
+        am_format_wait(st, 99, 4);
+        CHECK(strcmp(st, "wait ack99 try4/4") == 0);
+        am_format_wait(st, 0, 9);       /* garbage clamps, never 807 */
+        CHECK(strcmp(st, "wait ack01 try4/4") == 0);
+        char two[4];
+        *am_put2(two, 255) = 0;
+        CHECK(strcmp(two, "99") == 0);
+    }
+
     printf("aprsmsg host tests: %d checks passed\n", checks);
     return 0;
 }

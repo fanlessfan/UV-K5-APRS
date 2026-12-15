@@ -4,8 +4,12 @@ Directed APRS messenger in resident firmware: a port of the UV-K1
 APRS CFG + APRS MSG overlay apps (fanlessfan/uv-k1-aprs-msg) merged
 into one modal screen, because the K5 V1 has no overlay app system.
 
-**Status: host-tested and built, not yet proven on air.** First test
-close to the peer radio, low power, simplex.
+**Status: TX proven on air (TH-D75 decodes); RX under debug.**
+Diag build `dist/f4hwn-aprsmsg-diag.packed.bin` (VOX off in that
+build only) shows RX counters on the main screen:
+`D sNN aNN wNN` / `oNN fNN rNNN` = FSK syncs, FIFO almost-fulls,
+FIFO words drained, frames decoded, FCS failures, RSSI dBm;
+green LED lights on sync without debounce in the diag build.
 
 ## Open / close
 
@@ -73,8 +77,9 @@ Build: `make` (APRS MSG on by default; `ENABLE_APRS_MSG=0` returns
 to the exact stock size). Packed bin needs `crcmod`
 (`pip install crcmod`) or any fw-pack equivalent.
 
-Sizes (default build): flash text 61168 + data 20 = 61188 of 61440
-(252 free); RAM data+bss 3532 of 16384. Stock without APRS MSG:
+Sizes (default build): flash text 61388 + data 20 = 61408 of 61440
+(32 free); RAM data+bss 3524 of 16384. Diag build:
+`make ENABLE_APRS_MSG_DIAG=1 ENABLE_VOX=0` (clean first). Stock without APRS MSG:
 53824 + 20. APRS MSG itself is ~7.3 KB of flash.
 
 ## Test plan vs TH-D75

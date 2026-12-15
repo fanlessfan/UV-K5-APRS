@@ -132,6 +132,21 @@ static bool am_profile_complete(const am_profile_t *p)
     return am_profile_valid(p) && p->ownLen && p->dstLen && p->msgLen;
 }
 
+/* Retry state machine, pure so host tests can drive it: while waiting
+ * for an ack, retransmit at retryAt (deferred up to AM_RETRY_DEFER_MS
+ * while the channel is busy), give up at the hard TX cap or giveUpAt. */
+enum { AM_RETRY_NONE = 0, AM_RETRY_TX, AM_RETRY_GIVEUP };
+static uint8_t am_retry_decision(uint32_t now, uint32_t retryAt,
+                                 uint32_t giveUpAt, uint8_t txCount, bool busy)
+{
+    int32_t d = (int32_t)(now - retryAt);
+    if (d < 0 || (busy && d < (int32_t)AM_RETRY_DEFER_MS))
+        return AM_RETRY_NONE;
+    if (txCount >= AM_MAX_TX || (int32_t)(now - giveUpAt) >= 0)
+        return AM_RETRY_GIVEUP;
+    return AM_RETRY_TX;
+}
+
 /* Parse "CALL", "CALL-7", "CALL-0" into call+ssid. Empty clears.
  * Returns false (outputs untouched) on any invalid form. */
 static bool am_parse_station(const char *s, uint8_t len,
@@ -166,8 +181,14 @@ static bool am_parse_station(const char *s, uint8_t len,
 
 static char *am_put(char *o, const char *s) { while (*s) *o++ = *s++; return o; }
 
+static uint8_t am_clamp_num(uint8_t v)
+{
+    return (v < 1u || v > 99u) ? 1u : v;
+}
+
 static char *am_put2(char *o, uint8_t v)
 {
+    if (v > 99u) v = 99u;   /* never render a 3-digit/garbage number */
     uint8_t tens = 0;
     while (v >= 10u) { v = (uint8_t)(v - 10u); tens++; }
     *o++ = (char)('0' + tens);
@@ -192,6 +213,19 @@ static bool am_eq_call(const char *a, uint8_t alen, const char *b, uint8_t blen)
     if (alen != blen) return false;
     while (alen--) if (*a++ != *b++) return false;
     return true;
+}
+
+/* Status line while waiting: "wait ack07 try1/4" (17 chars, fits
+ * the 18-char small-font line with the denominator visible). */
+static char *am_format_wait(char *o, uint8_t ackNum, uint8_t txCount)
+{
+    o = am_put(o, "wait ack");
+    o = am_put2(o, am_clamp_num(ackNum));
+    o = am_put(o, " try");
+    *o++ = (char)('0' + (txCount > AM_MAX_TX ? AM_MAX_TX : txCount));
+    o = am_put(o, "/4");
+    *o = 0;
+    return o;
 }
 
 /* CRC-16/X.25 (AX.25 FCS), one byte */
@@ -269,6 +303,12 @@ static uint8_t am_is_ui(const uint8_t *f, uint16_t n)
     return 0;
 }
 
+#ifdef APRSMSG_DIAG
+static uint16_t am_diag_irq, am_diag_words;
+static uint8_t am_diag_sync, am_diag_full, am_diag_fin, am_diag_frames,
+               am_diag_fcsfail;
+#endif
+
 static uint16_t am_hdlc_bit(am_hdlc_t *m, uint8_t level)
 {
     if (!m->haveLast) { m->haveLast = true; m->last = level; return 0; }
@@ -279,6 +319,10 @@ static uint16_t am_hdlc_bit(am_hdlc_t *m, uint8_t level)
         uint16_t done = 0;
         if (m->inframe && m->n >= 18u && m->crc == 0xF0B8u && am_is_ui(m->buf, m->n))
             done = (uint16_t)(m->n - 2u);
+#ifdef APRSMSG_DIAG
+        else if (m->inframe && m->n >= 18u)
+            am_diag_fcsfail++;
+#endif
         m->inframe = true;
         m->n = 0; m->crc = 0xFFFFu;
         m->ones = m->byte = m->nb = 0;
@@ -430,7 +474,7 @@ static void am_load(am_profile_t *p)
     p->dstLen = b[11]; memcpy(p->dst, b + 12, 6);  p->dstSsid = b[18];
     p->path = b[19];   p->level = b[20];
     p->twist = (int8_t)(b[21] - 4);
-    p->num = b[22];    p->msgLen = b[23];
+    p->num = am_clamp_num(b[22]);    p->msgLen = b[23];
     if (p->msgLen <= AM_MSG_MAX) memcpy(p->msg, b + 24, p->msgLen);
     if (!am_profile_valid(p)) am_defaults(p);
 }
@@ -452,14 +496,15 @@ static void am_save(const am_profile_t *p)
     am_ee_write(b);
 }
 
-/* ms clock from the 10 ms SysTick: count wraps of VAL (480000 cycles) */
+/* ms clock from the SysTick ISR counter (10 ms ticks, scheduler.c).
+ * Counting VAL wraps here is broken: the modal loop samples about
+ * every 11 ms (10 ms delay + work), slower than the 10 ms VAL period,
+ * so wraps are missed and time runs roughly 10x slow - the 30 s ack
+ * retry effectively never fired. The ISR counter cannot miss. */
+extern volatile uint32_t gGlobalSysTickCounter;
 static uint32_t am_now_ms(void)
 {
-    static uint32_t lastVal, wraps;
-    uint32_t v = SysTick->VAL;
-    if (v > lastVal) wraps++;
-    lastVal = v;
-    return wraps * 10u + (480000u - v) / 48000u;
+    return gGlobalSysTickCounter * 10u;
 }
 
 /* ---- TX: true Bell 202 from the tone generator ---- */
@@ -564,9 +609,21 @@ static bool am_transmit(const am_profile_t *p, const uint8_t *frame, uint8_t n)
     BK4819_EnterTxMute();
     BK4819_WriteRegister(BK4819_REG_70, 0);
     BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
-    /* clean unkey: no roger beep / CSS tail after an APRS frame */
+    /* Clean unkey: no roger beep / CSS tail after an APRS frame.
+     * EnableTXLink disabled the RX link and RX DSP (REG_30) and
+     * RADIO_SetupRegisters does not restore them - stock firmware
+     * gets RX back via the roger-beep path writing REG_30=0xC1FE.
+     * Skipping that left the receiver dead after the first TX, so
+     * no ack could ever be heard. Restore RX explicitly, and put
+     * the AF path back to FM (TX set it to MUTE; the reference RX
+     * arrangement keeps AF=FM and only silences the speaker amp). */
+    BK4819_ExitTxMute();
+    BK4819_RX_TurnOn();
     RADIO_SetupRegisters(false);
     FUNCTION_Select(FUNCTION_FOREGROUND);
+    RADIO_SetModulation(MODULATION_FM);
+    AUDIO_AudioPathOff();
+    gEnableSpeaker = false;
     return !t.err;
 }
 
@@ -605,6 +662,9 @@ static void am_rx_stop(void)
 static uint16_t am_rx_drain(am_hdlc_t *h, uint8_t words)
 {
     uint16_t done = 0;
+#ifdef APRSMSG_DIAG
+    am_diag_words = (uint16_t)(am_diag_words + words);
+#endif
     while (words--) {
         uint16_t w = BK4819_ReadRegister(BK4819_REG_5F);
         for (uint8_t half = 0; half < 2u; half++) {
@@ -628,7 +688,14 @@ static uint16_t am_rx_drain(am_hdlc_t *h, uint8_t words)
 static uint16_t am_rx_poll(am_hdlc_t *h, bool *busy, bool *capturing,
                            uint32_t *captureStart)
 {
-    uint16_t bits = BK4819_ReadRegister(BK4819_REG_02) & AM_RX_IRQ_MASK;
+    uint16_t raw = BK4819_ReadRegister(BK4819_REG_02);
+    uint16_t bits = raw & AM_RX_IRQ_MASK;
+#ifdef APRSMSG_DIAG
+    if (raw) am_diag_irq = raw;
+    if (bits & (1u << 1)) am_diag_sync++;
+    if (bits & (1u << 12)) am_diag_full++;
+    if (bits & (1u << 13)) am_diag_fin++;
+#endif
     if (!bits) { *busy = *capturing; return 0; }
     BK4819_WriteRegister(BK4819_REG_02, 0);
     *captureStart = am_now_ms();
@@ -738,7 +805,40 @@ static void am_draw(am_state_t *s)
         }
         am_line(6, "6/EXIT back");
     } else {
+#ifdef APRSMSG_DIAG
+        /* D sNN aNN wNN / oNN fNN rNNN: sync, almost-full, FIFO
+         * words, frames ok, FCS fail (mod 100), RSSI dBm. Own row
+         * is replaced by the second diag line in this build. */
+        {
+            const uint8_t vals[5] = {
+                am_diag_sync, am_diag_full, (uint8_t)am_diag_words,
+                am_diag_frames, am_diag_fcsfail };
+            const char labels[6] = "sawof";
+            for (uint8_t line = 0; line < 2u; line++) {
+                char *o = buf;
+                if (!line) o = am_put(o, "D ");
+                for (uint8_t i = 0; i < 3u; i++) {
+                    uint8_t idx = (uint8_t)(line * 3u + i);
+                    if (idx < 5u) {
+                        *o++ = labels[idx];
+                        o = am_put2(o, (uint8_t)(vals[idx] % 100u));
+                        *o++ = ' ';
+                    }
+                }
+                if (line) {
+                    int16_t rssi = BK4819_GetRSSI_dBm();
+                    *o++ = 'r';
+                    if (rssi < 0) { *o++ = '-'; rssi = (int16_t)-rssi; }
+                    if (rssi >= 100) { *o++ = '1'; rssi = (int16_t)(rssi - 100); }
+                    o = am_put2(o, (uint8_t)rssi);
+                }
+                *o = 0;
+                am_line(line, buf);
+            }
+        }
+#else
         am_line(0, "APRS MSG");
+#endif
         for (uint8_t i = 0; i < AM_ITEM_COUNT; i++) {
             char *o = buf;
             *o++ = (i == s->item) ? '>' : ' ';
@@ -774,6 +874,9 @@ static void am_draw(am_state_t *s)
             default: break;
             }
             *o = 0;
+#ifdef APRSMSG_DIAG
+            if (i == 0u) continue;
+#endif
             if (i < 6u)
                 am_line((uint8_t)(1u + i), buf);
             else if (i == s->item)
@@ -783,11 +886,7 @@ static void am_draw(am_state_t *s)
             char *o = buf;
             if (s->note[0]) o = am_put(o, s->note);
             else if (s->ackState == AM_ACK_WAIT) {
-                o = am_put(o, "wait ack ");
-                o = am_put2(o, s->ackNum);
-                o = am_put(o, " try ");
-                *o++ = (char)('0' + s->txCount);
-                o = am_put(o, "/4");
+                o = am_format_wait(o, s->ackNum, s->txCount);
             } else if (s->ackState == AM_ACK_OK || s->ackState == AM_ACK_REJ ||
                        s->ackState == AM_ACK_GAVEUP) {
                 o = am_put(o, s->ackState == AM_ACK_OK ? "ACK " :
@@ -832,6 +931,7 @@ static void am_start_send(am_state_t *s)
         s->dirty = true;
         return;
     }
+    s->p.num = am_clamp_num(s->p.num);
     s->sentLen = am_build_frame(&s->p, s->p.dst, s->p.dstLen, s->p.dstSsid,
                                 s->p.msg, s->p.msgLen, s->p.num, s->sentFrm);
     s->ackNum = s->p.num;
@@ -916,15 +1016,17 @@ static void am_house(am_state_t *s, bool busy)
             s->dirty = true;
         }
     }
-    if (s->ackState == AM_ACK_WAIT &&
-        am_due(now, s->retryAt, AM_RETRY_DEFER_MS, busy)) {
-        if (s->txCount >= AM_MAX_TX || (int32_t)(now - s->giveUpAt) >= 0) {
+    if (s->ackState == AM_ACK_WAIT) {
+        uint8_t d = am_retry_decision(now, s->retryAt, s->giveUpAt,
+                                      s->txCount, busy);
+        if (d == AM_RETRY_GIVEUP) {
             s->ackState = AM_ACK_GAVEUP;
             s->dirty = true;
-        } else if (am_transmit_msg(s)) {
-            s->retryAt = am_now_ms() + AM_RETRY_MS;
-        } else {
-            s->retryAt = now + 5000u;
+        } else if (d == AM_RETRY_TX) {
+            if (am_transmit_msg(s))
+                s->retryAt = am_now_ms() + AM_RETRY_MS;
+            else
+                s->retryAt = now + 5000u;
         }
     }
 }
@@ -1121,27 +1223,56 @@ void APP_RunAprsMsg(void)
     s.dirty = true;
 
     BACKLIGHT_TurnOn();
-    /* Receiver must park on the TX VFO: freeze dual watch (the modal
-     * loop blocks the timeslice that would retune, but entry state
-     * may be parked on the other VFO or in power save) and set up
-     * RX registers on that VFO before arming the FSK engine. */
+    /* Modem RF, as the bg7nzl/ta1js reference: park on the TX VFO,
+     * freeze dual watch, force FM / wide / no CTCSS-DCS / compander
+     * off (snapshot, restored on exit), RX link on even if entry was
+     * from power save, AF path FM with only the speaker amp silenced.
+     * The previous entry inherited VFO bandwidth/codes/compander and
+     * forced AF MUTE, either of which can starve the FSK demod. */
     gScheduleDualWatch = false;
+    gDualWatchCountdown_10ms = 0;
     gDualWatchActive = false;
+    gEeprom.RX_VFO = gEeprom.TX_VFO;
+    gTxVfo = &gEeprom.VfoInfo[gEeprom.TX_VFO];
     gRxVfo = gTxVfo;
     gCurrentVfo = gTxVfo;
     gRxVfoIsActive = true;
+    const ModulationMode_t snapMod = gRxVfo->Modulation;
+    const uint8_t snapRxCode = gRxVfo->freq_config_RX.CodeType;
+    const uint8_t snapTxCode = gRxVfo->freq_config_TX.CodeType;
+    const uint8_t snapComp = gRxVfo->Compander;
+    const uint8_t snapBw = gRxVfo->CHANNEL_BANDWIDTH;
+    gRxVfo->Modulation = MODULATION_FM;
+    gRxVfo->freq_config_RX.CodeType = CODE_TYPE_OFF;
+    gRxVfo->freq_config_TX.CodeType = CODE_TYPE_OFF;
+    gRxVfo->Compander = 0;
+    gRxVfo->CHANNEL_BANDWIDTH = BANDWIDTH_WIDE;
+    gRxIdleMode = false;
+    BK4819_RX_TurnOn();
     RADIO_SetupRegisters(true);
+    RADIO_SetModulation(MODULATION_FM);
     AUDIO_AudioPathOff();
-    BK4819_SetAF(BK4819_AF_MUTE);
+    gEnableSpeaker = false;
     am_rx_arm();
 
     KEY_Code_t held = KEY_INVALID;
     uint8_t greenHold = 0, busySlots = 0;
     while (s.running) {
         bool busy = false;
+        /* IRQ mask can be rewritten by SetupRegisters paths; the
+         * reference re-asserts it every task tick. */
+        {
+            uint16_t mask = BK4819_ReadRegister(BK4819_REG_3F);
+            if ((mask & AM_RX_IRQ_MASK) != AM_RX_IRQ_MASK)
+                BK4819_WriteRegister(BK4819_REG_3F,
+                                     (uint16_t)(mask | AM_RX_IRQ_MASK));
+        }
         uint16_t done = am_rx_poll(&s.hdlc, &busy, &s.capturing,
                                    &s.captureStart);
         if (done) {
+#ifdef APRSMSG_DIAG
+            am_diag_frames++;
+#endif
             am_rx_t r;
             am_parse_frame(&s.p, s.hdlc.buf, done, &r);
             am_on_rx(&s, &r);
@@ -1154,6 +1285,9 @@ void APP_RunAprsMsg(void)
             s.capturing = false;
             uint16_t done2 = am_rx_drain(&s.hdlc, 8);
             if (done2) {
+#ifdef APRSMSG_DIAG
+                am_diag_frames++;
+#endif
                 am_rx_t r;
                 am_parse_frame(&s.p, s.hdlc.buf, done2, &r);
                 am_on_rx(&s, &r);
@@ -1163,7 +1297,11 @@ void APP_RunAprsMsg(void)
         /* green = RX only, debounced like the K1: 4 busy slots + hold.
          * Busy here is a flag-sync capture in progress. */
         if (busy) {
+#ifdef APRSMSG_DIAG
+            if (++busySlots >= 1u) {   /* diag: green = sync, no debounce */
+#else
             if (++busySlots >= 4u) {
+#endif
                 if (!greenHold)
                     BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
                 greenHold = 30u;
@@ -1201,12 +1339,23 @@ void APP_RunAprsMsg(void)
         }
 
         am_house(&s, busy);
+#ifdef APRSMSG_DIAG
+        {
+            static uint8_t diagTick;
+            if (++diagTick >= 50u) { diagTick = 0; s.dirty = true; }
+        }
+#endif
         if (s.dirty) am_draw(&s);
         SYSTEM_DelayMs(10);
     }
 
     am_rx_stop();
     BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
+    gRxVfo->Modulation = snapMod;
+    gRxVfo->freq_config_RX.CodeType = snapRxCode;
+    gRxVfo->freq_config_TX.CodeType = snapTxCode;
+    gRxVfo->Compander = snapComp;
+    gRxVfo->CHANNEL_BANDWIDTH = snapBw;
     RADIO_SetupRegisters(true);
     gUpdateDisplay = true;
     gUpdateStatus = true;
