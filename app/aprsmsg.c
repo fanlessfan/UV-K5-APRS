@@ -1,0 +1,1161 @@
+/* APRS MSG - directed APRS messenger for the Quansheng UV-K5 V1.
+ *
+ * A resident, modal port of the two UV-K1 overlay apps APRS CFG + APRS MSG
+ * v1.0 (github.com/fanlessfan/uv-k1-aprs-msg), merged into one screen
+ * because the K5 V1 has no overlay app system: F+0 (or the AprsMsg menu
+ * item) opens it, EXIT returns to normal voice operation. While it is
+ * open the radio listens on the TX VFO frequency; nothing else runs.
+ *
+ * Behaviour, as on the K1: send a directed APRS message
+ * (OWN-SSID>APZK5,path::DEST-SSID :text{NN) to one station, listen for
+ * ackNN/rejNN (trailing spaces/CR/LF trimmed - Kenwood radios append a
+ * CR after the ack), retry the same frame/number every 30 s, hard cap
+ * four transmissions per send. A message addressed to the own callsign
+ * (exact SSID, or no SSID) is shown in the inbox and, when numbered,
+ * auto-acked once the channel settles; the same sender+number is acked
+ * at most once a minute and auto-acks are rate limited to one per 10 s
+ * (deferred, not dropped). Own frames heard back are ignored. Invalid
+ * or incomplete profile never transmits. LEDs: red = TX, green = RX
+ * frame reception, nothing else.
+ *
+ * Modem, different from the K1 (which samples AF on an ADC pin the K5
+ * does not have): TX is true Bell 202 AFSK from the BK4819 tone
+ * generator, REG_71 rewritten 1200/2200 Hz at each NRZI transition,
+ * bits timed on the SysTick counter (the K1 modulator). The BK4819
+ * hardware FSK engine only makes 1200/1800 Hz, which hardware TNCs
+ * such as the TH-D75 may not decode, so it is not used for TX. RX uses
+ * that FSK engine in FFSK 1200/1800 mode as a raw bit pipe: its sync
+ * detector is pointed at the NRZI encoding of a run of AX.25 flags
+ * (0xFEFE), then raw line bits stream through the FIFO and software
+ * NRZI-decodes, hunts flags, destuffs and checks the FCS (the receive
+ * arrangement proven by the TA1JS APRS firmware on this hardware).
+ * Interrupts are never masked; every TX wait is iteration-guarded, so
+ * a stuck clock aborts the transmission instead of holding the carrier
+ * (the K1 v0.2 lesson).
+ *
+ * Profile storage: three EEPROM holes unused by this firmware and by
+ * CHIRP's layout - 0x0E30 (16 B), 0x0F20 (16 B) and the channel-name
+ * tail 0x1BD0 (48 B) - 80 bytes total, checksummed. No CHIRP-visible
+ * field moves. A factory reset wipes the first two holes, so the
+ * profile resets with it (checksum then fails, defaults load).
+ *
+ * Licensed under the Apache License, Version 2.0.
+ */
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <string.h>
+
+#ifndef APRSMSG_HOST_TEST
+#include "../misc.h"
+#include "../radio.h"
+#include "../settings.h"
+#include "../audio.h"
+#include "../functions.h"
+#include "../driver/bk4819.h"
+#include "../driver/bk4819-regs.h"
+#include "../driver/eeprom.h"
+#include "../driver/keyboard.h"
+#include "../driver/st7565.h"
+#include "../driver/system.h"
+#include "../driver/systick.h"
+#include "../driver/backlight.h"
+#include "ARMCM0.h"
+#include "../ui/helper.h"
+#include "../ui/ui.h"
+#include "app.h"
+#include "aprsmsg.h"
+#endif
+
+/* ================= core (host-testable) ================= */
+
+#define AM_CALL_MAX   6u
+#define AM_MSG_MAX    54u   /* K1 allows 67; EEPROM holes cap this at 54 */
+#define AM_PATH_MAX   3u    /* 0 DIRECT, 1 WIDE1-1, 2 WIDE1-1,WIDE2-1, 3 ARISS */
+#define AM_FRAME_MAX  (7u + 7u + 14u + 2u + 1u + 9u + 1u + AM_MSG_MAX + 3u + 2u)
+#define AM_RX_MAX     192u
+
+#define AM_MAX_TX        4u      /* hard cap: 1 send + 3 retries */
+#define AM_RETRY_MS      30000u
+#define AM_GIVEUP_MS     135000u
+#define AM_ACK_DELAY_MS  900u
+#define AM_ACK_DEFER_MS  5000u
+#define AM_RETRY_DEFER_MS 5000u
+#define AM_SEND_DEFER_MS 2000u
+#define AM_KEY_BLANK_MS  500u
+#define AM_ACK_DEDUP_MS  60000u
+#define AM_ACK_RATE_MS   10000u
+
+typedef struct {
+    char     own[AM_CALL_MAX];
+    char     dst[AM_CALL_MAX];
+    char     msg[AM_MSG_MAX];
+    uint8_t  ownLen, dstLen, msgLen;
+    uint8_t  ownSsid, dstSsid, path, level, num;
+    int8_t   twist;
+} am_profile_t;
+
+static void am_defaults(am_profile_t *p)
+{
+    memset(p, 0, sizeof(*p));
+    p->ownSsid = 7;
+    p->level   = 66;
+    p->num     = 1;
+    memcpy(p->msg, "HELLO", 5);
+    p->msgLen  = 5;
+}
+
+static bool am_call_char(char c)
+{
+    return (uint8_t)(c - 'A') <= 25u || (uint8_t)(c - '0') <= 9u;
+}
+
+static bool am_profile_valid(const am_profile_t *p)
+{
+    if (p->ownLen > AM_CALL_MAX || p->dstLen > AM_CALL_MAX ||
+        p->msgLen > AM_MSG_MAX || p->path > AM_PATH_MAX ||
+        p->ownSsid > 15u || p->dstSsid > 15u ||
+        p->level < 10u || p->level > 127u ||
+        p->twist < -4 || p->twist > 8 ||
+        p->num < 1u || p->num > 99u)
+        return false;
+    for (uint8_t i = 0; i < p->ownLen; i++)
+        if (!am_call_char(p->own[i])) return false;
+    for (uint8_t i = 0; i < p->dstLen; i++)
+        if (!am_call_char(p->dst[i])) return false;
+    return true;
+}
+
+static bool am_profile_complete(const am_profile_t *p)
+{
+    return am_profile_valid(p) && p->ownLen && p->dstLen && p->msgLen;
+}
+
+/* Parse "CALL", "CALL-7", "CALL-0" into call+ssid. Empty clears.
+ * Returns false (outputs untouched) on any invalid form. */
+static bool am_parse_station(const char *s, uint8_t len,
+                             char *call, uint8_t *callLen, uint8_t *ssid)
+{
+    if (len == 0) { *callLen = 0; *ssid = 0; return true; }
+    uint8_t dash = 0xFF;
+    for (uint8_t i = 0; i < len; i++) {
+        if (s[i] == '-') {
+            if (dash != 0xFF) return false;
+            dash = i;
+        }
+    }
+    uint8_t clen = (dash == 0xFF) ? len : dash;
+    if (clen == 0 || clen > AM_CALL_MAX) return false;
+    for (uint8_t i = 0; i < clen; i++)
+        if (!am_call_char(s[i])) return false;
+    uint8_t ss = 0;
+    if (dash != 0xFF) {
+        if (dash + 1u >= len) return false;
+        for (uint8_t i = dash + 1u; i < len; i++) {
+            if (s[i] < '0' || s[i] > '9') return false;
+            ss = (uint8_t)(ss * 10u + (s[i] - '0'));
+            if (ss > 15u) return false;
+        }
+    }
+    memcpy(call, s, clen);
+    *callLen = clen;
+    *ssid = ss;
+    return true;
+}
+
+static char *am_put(char *o, const char *s) { while (*s) *o++ = *s++; return o; }
+
+static char *am_put2(char *o, uint8_t v)
+{
+    uint8_t tens = 0;
+    while (v >= 10u) { v = (uint8_t)(v - 10u); tens++; }
+    *o++ = (char)('0' + tens);
+    *o++ = (char)('0' + v);
+    return o;
+}
+
+/* "VA3XYZ-7", or "VA3XYZ" when the SSID is 0 */
+static char *am_put_call(char *o, const char *call, uint8_t len, uint8_t ssid)
+{
+    memcpy(o, call, len); o += len;
+    if (ssid) {
+        *o++ = '-';
+        if (ssid >= 10u) { *o++ = '1'; ssid = (uint8_t)(ssid - 10u); }
+        *o++ = (char)('0' + ssid);
+    }
+    return o;
+}
+
+static bool am_eq_call(const char *a, uint8_t alen, const char *b, uint8_t blen)
+{
+    if (alen != blen) return false;
+    while (alen--) if (*a++ != *b++) return false;
+    return true;
+}
+
+/* CRC-16/X.25 (AX.25 FCS), one byte */
+static uint16_t am_crc_byte(uint16_t c, uint8_t v)
+{
+    c ^= v;
+    for (uint8_t i = 0; i < 8u; i++)
+        c = (c & 1u) ? (uint16_t)((c >> 1) ^ 0x8408u) : (uint16_t)(c >> 1);
+    return c;
+}
+
+static uint8_t am_encode_addr(uint8_t *f, const char *call, uint8_t len,
+                              uint8_t ssid, bool last)
+{
+    for (uint8_t i = 0; i < 6u; i++)
+        f[i] = (uint8_t)((i < len ? call[i] : ' ') << 1);
+    f[6] = (uint8_t)(0x60u | (ssid << 1) | (last ? 1u : 0u));
+    return 7;
+}
+
+/* Build the AX.25 UI frame. num != 0 appends {NN (a message); num == 0
+ * is an auto-ack whose text is "ackNN". Returns frame length incl FCS. */
+static uint8_t am_build_frame(const am_profile_t *p, const char *dst,
+                              uint8_t dstLen, uint8_t dstSsid,
+                              const char *text, uint8_t textLen, uint8_t num,
+                              uint8_t *f)
+{
+    uint8_t k = 0;
+    k += am_encode_addr(f + k, "APZK5", 5, 0, false);
+    const bool hasPath = p->path != 0;
+    k += am_encode_addr(f + k, p->own, p->ownLen, p->ownSsid, !hasPath);
+    if (p->path == 1 || p->path == 2) {
+        k += am_encode_addr(f + k, "WIDE1", 5, 1, p->path == 1);
+        if (p->path == 2)
+            k += am_encode_addr(f + k, "WIDE2", 5, 1, true);
+    } else if (p->path == 3) {
+        k += am_encode_addr(f + k, "ARISS", 5, 0, true);
+    }
+    f[k++] = 0x03;   /* UI */
+    f[k++] = 0xF0;   /* no layer 3 */
+    f[k++] = ':';
+    char *o = am_put_call((char *)f + k, dst, dstLen, dstSsid);
+    memset(o, ' ', (size_t)((char *)f + k + 9u - o));
+    o = (char *)f + k + 9u;
+    *o++ = ':';
+    memcpy(o, text, textLen); o += textLen;
+    if (num) { *o++ = '{'; o = am_put2(o, num); }
+    k = (uint8_t)(o - (char *)f);
+    uint16_t c = 0xFFFFu;
+    for (uint8_t i = 0; i < k; i++) c = am_crc_byte(c, f[i]);
+    c ^= 0xFFFFu;
+    f[k++] = (uint8_t)c;
+    f[k++] = (uint8_t)(c >> 8);
+    return k;
+}
+
+/* HDLC receiver over raw line levels (after NRZI): flags, destuffing,
+ * FCS. Feed one line level per bit; returns frame length (FCS stripped)
+ * when a good UI frame completes, else 0. */
+typedef struct {
+    uint8_t  buf[AM_RX_MAX];
+    uint16_t n;
+    uint16_t crc;
+    uint8_t  sr, ones, byte, nb, last;
+    bool     inframe, haveLast;
+} am_hdlc_t;
+
+static uint8_t am_is_ui(const uint8_t *f, uint16_t n)
+{
+    if (n < 18u) return 0;
+    uint16_t end = (uint16_t)(n - 2u), e = 13;
+    while (!(f[e] & 1u) && e + 7u < end) e += 7;
+    if ((f[e] & 1u) && e + 2u < end && f[e + 1] == 0x03u && f[e + 2] == 0xF0u)
+        return (uint8_t)(e + 3u);
+    return 0;
+}
+
+static uint16_t am_hdlc_bit(am_hdlc_t *m, uint8_t level)
+{
+    if (!m->haveLast) { m->haveLast = true; m->last = level; return 0; }
+    uint8_t b = (level == m->last) ? 1u : 0u;   /* NRZI decode */
+    m->last = level;
+    m->sr = (uint8_t)((m->sr >> 1) | (b << 7));
+    if (m->sr == 0x7Eu) {
+        uint16_t done = 0;
+        if (m->inframe && m->n >= 18u && m->crc == 0xF0B8u && am_is_ui(m->buf, m->n))
+            done = (uint16_t)(m->n - 2u);
+        m->inframe = true;
+        m->n = 0; m->crc = 0xFFFFu;
+        m->ones = m->byte = m->nb = 0;
+        return done;
+    }
+    if (b) {
+        if (++m->ones > 6u) { m->ones = 7; m->inframe = false; return 0; }
+    } else {
+        if (m->ones == 5u) { m->ones = 0; return 0; }
+        m->ones = 0;
+    }
+    if (!m->inframe) return 0;
+    m->byte |= (uint8_t)(b << m->nb);
+    if (++m->nb == 8u) {
+        if (m->n < AM_RX_MAX) {
+            m->crc = am_crc_byte(m->crc, m->byte);
+            m->buf[m->n++] = m->byte;
+        } else m->inframe = false;
+        m->byte = m->nb = 0;
+    }
+    return 0;
+}
+
+/* Parse result for one received UI frame (FCS already stripped). */
+enum { AM_RX_IGNORE = 0, AM_RX_ACK, AM_RX_REJ, AM_RX_MSG };
+typedef struct {
+    uint8_t kind;
+    char    src[AM_CALL_MAX];
+    uint8_t srcLen, srcSsid;
+    char    text[AM_MSG_MAX];
+    uint8_t textLen;
+    uint8_t num;        /* ack/rej number, or message {NN (0 = unnumbered) */
+} am_rx_t;
+
+static bool am_addressee_is_us(const am_profile_t *p, const uint8_t *a)
+{
+    uint8_t n = 0;
+    while (n < 9u && a[n] > '-') n++;
+    if (!am_eq_call((const char *)a, n, p->own, p->ownLen)) return false;
+    if (n >= 9u || a[n] == ' ') return true;    /* no SSID given */
+    uint8_t ssid = 0;
+    for (uint8_t i = (uint8_t)(n + 1u); i < 9u && a[i] != ' '; i++) {
+        if (a[i] < '0' || a[i] > '9') return false;
+        ssid = (uint8_t)(ssid * 10u + (a[i] - '0'));
+    }
+    return ssid == p->ownSsid;
+}
+
+static void am_parse_frame(const am_profile_t *p, const uint8_t *f,
+                           uint16_t n, am_rx_t *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->kind = AM_RX_IGNORE;
+    uint8_t infoOff = am_is_ui(f, (uint16_t)(n + 2u));
+    if (!infoOff || !p->ownLen) return;
+    for (uint8_t i = 0; i < 6u; i++) {
+        char c = (char)(f[7 + i] >> 1);
+        if (c != ' ') r->src[r->srcLen++] = c;
+    }
+    r->srcSsid = (uint8_t)((f[13] >> 1) & 15u);
+    const uint8_t *info = f + infoOff;
+    uint16_t ilen = (uint16_t)(n - infoOff);
+    if (ilen < 11u || info[0] != ':' || info[10] != ':') return;
+    if (!am_addressee_is_us(p, info + 1)) return;
+    const uint8_t *text = info + 11;
+    uint8_t tlen = (uint8_t)(ilen - 11u > AM_MSG_MAX + 3u ? AM_MSG_MAX + 3u
+                                                          : ilen - 11u);
+    while (tlen && text[tlen - 1u] <= ' ') tlen--;   /* Kenwood CR trim */
+    if (tlen == 5u && text[3] >= '0' && text[3] <= '9' &&
+        text[4] >= '0' && text[4] <= '9' &&
+        ((text[0] == 'a' && text[1] == 'c' && text[2] == 'k') ||
+         (text[0] == 'r' && text[1] == 'e' && text[2] == 'j'))) {
+        r->kind = (text[0] == 'a') ? AM_RX_ACK : AM_RX_REJ;
+        r->num = (uint8_t)((text[3] - '0') * 10 + (text[4] - '0'));
+        return;
+    }
+    if (am_eq_call(r->src, r->srcLen, p->own, p->ownLen) &&
+        r->srcSsid == p->ownSsid)
+        return;                                     /* own echo */
+    uint8_t disp = tlen;
+    if (tlen >= 3u && text[tlen - 3u] == '{' &&
+        text[tlen - 2u] >= '0' && text[tlen - 2u] <= '9' &&
+        text[tlen - 1u] >= '0' && text[tlen - 1u] <= '9') {
+        r->num = (uint8_t)((text[tlen - 2u] - '0') * 10 + (text[tlen - 1u] - '0'));
+        disp = (uint8_t)(tlen - 3u);
+    }
+    if (disp > AM_MSG_MAX) disp = AM_MSG_MAX;
+    memcpy(r->text, text, disp);
+    r->textLen = disp;
+    r->kind = AM_RX_MSG;
+}
+
+/* Multi-tap keymap: key 0 = space, 1 = dash set, 2-9 letters.
+ * Mode 0 upper, 1 lower, 2 digits (digit itself). */
+static const char am_keymap[10][5] = {
+    " 0", "-.,?", "ABC2", "DEF3", "GHI4",
+    "JKL5", "MNO6", "PQRS", "TUV8", "WXYZ"
+};
+static uint8_t am_keymap_len(uint8_t key)
+{
+    return (key == 7 || key == 9) ? 4u : (key == 0 ? 2u : 4u);
+}
+static char am_multitap(uint8_t key, uint8_t pos, uint8_t mode)
+{
+    if (mode == 2) return (char)('0' + key);
+    char c = am_keymap[key][pos % am_keymap_len(key)];
+    if (mode == 1 && c >= 'A' && c <= 'Z') c = (char)(c + 32);
+    return c;
+}
+
+#ifndef APRSMSG_HOST_TEST
+/* ================= platform ================= */
+
+/* EEPROM holes (see header): 16 + 16 + 48 = 80 bytes, logical layout
+ * [0..1] magic "AM" [2] ver [3] ownLen [4..9] own [10] ownSsid
+ * [11] dstLen [12..17] dst [18] dstSsid [19] path [20] level
+ * [21] twist+4 [22] num [23] msgLen [24..77] msg [78] pad [79] cksum */
+#define AM_EE_A 0x0E30u
+#define AM_EE_B 0x0F20u
+#define AM_EE_C 0x1BD0u
+#define AM_EE_LEN 80u
+
+static void am_ee_read(uint8_t *buf)
+{
+    EEPROM_ReadBuffer(AM_EE_A, buf, 16);
+    EEPROM_ReadBuffer(AM_EE_B, buf + 16, 16);
+    EEPROM_ReadBuffer(AM_EE_C, buf + 32, 48);
+}
+static void am_ee_write(const uint8_t *buf)
+{
+    for (uint8_t i = 0; i < 16; i += 8)
+        EEPROM_WriteBuffer((uint16_t)(AM_EE_A + i), buf + i);
+    for (uint8_t i = 0; i < 16; i += 8)
+        EEPROM_WriteBuffer((uint16_t)(AM_EE_B + i), buf + 16 + i);
+    for (uint8_t i = 0; i < 48; i += 8)
+        EEPROM_WriteBuffer((uint16_t)(AM_EE_C + i), buf + 32 + i);
+}
+
+static void am_load(am_profile_t *p)
+{
+    uint8_t b[AM_EE_LEN];
+    am_ee_read(b);
+    uint8_t ck = 0;
+    for (uint8_t i = 0; i < AM_EE_LEN - 1u; i++) ck = (uint8_t)(ck + b[i]);
+    am_defaults(p);
+    if (b[0] != 'A' || b[1] != 'M' || b[2] != 1 || ck != b[AM_EE_LEN - 1u])
+        return;
+    p->ownLen = b[3];  memcpy(p->own, b + 4, 6);   p->ownSsid = b[10];
+    p->dstLen = b[11]; memcpy(p->dst, b + 12, 6);  p->dstSsid = b[18];
+    p->path = b[19];   p->level = b[20];
+    p->twist = (int8_t)(b[21] - 4);
+    p->num = b[22];    p->msgLen = b[23];
+    if (p->msgLen <= AM_MSG_MAX) memcpy(p->msg, b + 24, p->msgLen);
+    if (!am_profile_valid(p)) am_defaults(p);
+}
+
+static void am_save(const am_profile_t *p)
+{
+    uint8_t b[AM_EE_LEN];
+    memset(b, 0, sizeof(b));
+    b[0] = 'A'; b[1] = 'M'; b[2] = 1;
+    b[3] = p->ownLen;  memcpy(b + 4, p->own, 6);   b[10] = p->ownSsid;
+    b[11] = p->dstLen; memcpy(b + 12, p->dst, 6);  b[18] = p->dstSsid;
+    b[19] = p->path;   b[20] = p->level;
+    b[21] = (uint8_t)(p->twist + 4);
+    b[22] = p->num;    b[23] = p->msgLen;
+    memcpy(b + 24, p->msg, p->msgLen);
+    uint8_t ck = 0;
+    for (uint8_t i = 0; i < AM_EE_LEN - 1u; i++) ck = (uint8_t)(ck + b[i]);
+    b[AM_EE_LEN - 1u] = ck;
+    am_ee_write(b);
+}
+
+/* ms clock from the 10 ms SysTick: count wraps of VAL (480000 cycles) */
+static uint32_t am_now_ms(void)
+{
+    static uint32_t lastVal, wraps;
+    uint32_t v = SysTick->VAL;
+    if (v > lastVal) wraps++;
+    lastVal = v;
+    return wraps * 10u + (480000u - v) / 48000u;
+}
+
+/* ---- TX: true Bell 202 from the tone generator ---- */
+#define AM_F_MARK  12389u   /* 1200 Hz */
+#define AM_F_SPACE 22714u   /* 2200 Hz */
+
+typedef struct {
+    const am_profile_t *p;
+    uint32_t next;      /* SysTick VAL deadline of next bit edge */
+    uint8_t  space, ones;
+    bool     err;
+} am_tx_t;
+
+static void am_set_tone(am_tx_t *t)
+{
+    uint32_t v = t->p->level;
+    if (t->space) {
+        v = (v * (uint32_t)(8 + t->p->twist)) >> 3;
+        if (v > 127u) v = 127u;
+    }
+    BK4819_WriteRegister(BK4819_REG_71, t->space ? AM_F_SPACE : AM_F_MARK);
+    BK4819_WriteRegister(BK4819_REG_70,
+        (uint16_t)(BK4819_REG_70_ENABLE_TONE1 | (v << 8)));
+}
+
+/* Wait until the next bit edge. VAL counts down from 480000, one bit is
+ * 40000 cycles at 48 MHz. Iteration-guarded: a frozen clock aborts. */
+static void am_wait_bit(am_tx_t *t)
+{
+    uint32_t guard = 0;
+    while ((int32_t)(t->next - SysTick->VAL) < 0 ||
+           (int32_t)(t->next - SysTick->VAL) > 480000) {
+        if (++guard > 400000u) { t->err = true; return; }
+    }
+    t->next -= 40000u;
+    if ((int32_t)t->next < 0) t->next += 480000u;
+}
+
+static void am_send_bit(am_tx_t *t, uint8_t b)
+{
+    am_wait_bit(t);
+    if (t->err) return;
+    if (!b) { t->space ^= 1u; am_set_tone(t); }
+}
+
+static void am_send_byte(am_tx_t *t, uint8_t v, bool stuff)
+{
+    for (uint8_t i = 0; i < 8u && !t->err; i++) {
+        uint8_t b = (uint8_t)(v & 1u);
+        v >>= 1;
+        am_send_bit(t, b);
+        if (stuff) {
+            if (!b) t->ones = 0;
+            else if (++t->ones == 5u) { am_send_bit(t, 0); t->ones = 0; }
+        }
+    }
+}
+
+/* One frame on the air on the TX VFO, then back to RX. Caller checked
+ * the profile is complete and TX is allowed. Returns false on abort. */
+static bool am_transmit(const am_profile_t *p, const uint8_t *frame, uint8_t n)
+{
+    RADIO_PrepareTX();
+    if (gCurrentFunction != FUNCTION_TRANSMIT)
+        return false;
+    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+    BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, true);
+    AUDIO_AudioPathOff();
+    BK4819_SetAF(BK4819_AF_MUTE);
+    BK4819_WriteRegister(BK4819_REG_51, 0);   /* no CTCSS/DCS under AFSK */
+    BK4819_EnterTxMute();
+    BK4819_EnableTXLink();
+    SYSTEM_DelayMs(50);
+    am_tx_t t = { p, SysTick->VAL, 0, 0, false };
+    am_set_tone(&t);                          /* mark */
+    BK4819_ExitTxMute();
+    for (uint16_t i = 0; i < (uint16_t)(40u + n + 3u) && !t.err; i++)
+        am_send_byte(&t,
+            (i < 40u || i >= (uint16_t)(40u + n)) ? 0x7Eu : frame[i - 40u],
+            i >= 40u && i < (uint16_t)(40u + n));
+    if (!t.err) am_wait_bit(&t);              /* last bit plays out */
+    BK4819_EnterTxMute();
+    BK4819_WriteRegister(BK4819_REG_70, 0);
+    BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
+    /* clean unkey: no roger beep / CSS tail after an APRS frame */
+    RADIO_SetupRegisters(false);
+    FUNCTION_Select(FUNCTION_FOREGROUND);
+    return !t.err;
+}
+
+/* ---- RX: BK4819 FSK engine as raw bit pipe ---- */
+#define AM_RX_IRQ_MASK ((1u << 13) | (1u << 12) | (1u << 1)) /* finished|almost-full|sync */
+
+static void am_rx_arm(void)
+{
+    BK4819_WriteRegister(BK4819_REG_70, (1u << 15) | (1u << 7) | 96u);
+    BK4819_WriteRegister(BK4819_REG_71, AM_F_SPACE);
+    BK4819_WriteRegister(BK4819_REG_72, AM_F_MARK);
+    BK4819_WriteRegister(BK4819_REG_58,
+        (1u << 13) | (7u << 10) | (3u << 8) | (3u << 6) | (1u << 1) | 1u);
+    BK4819_WriteRegister(BK4819_REG_5A, 0xFEFE);  /* NRZI flag-run sync */
+    BK4819_WriteRegister(BK4819_REG_5C, 0xAA30);  /* engine CRC off */
+    BK4819_WriteRegister(BK4819_REG_5D, (uint16_t)(239u << 8));
+    BK4819_WriteRegister(BK4819_REG_5E, (64u << 3) | 4u);
+    uint16_t mask = BK4819_ReadRegister(BK4819_REG_3F);
+    BK4819_WriteRegister(BK4819_REG_3F, (uint16_t)(mask | AM_RX_IRQ_MASK));
+    BK4819_WriteRegister(BK4819_REG_02, 0);
+    BK4819_WriteRegister(BK4819_REG_59, 0x4000);  /* clear RX FIFO */
+    BK4819_WriteRegister(BK4819_REG_59, 0x1000);  /* FSK RX enable */
+}
+
+static void am_rx_stop(void)
+{
+    BK4819_WriteRegister(BK4819_REG_59, 0);
+    BK4819_WriteRegister(BK4819_REG_58, 0);
+    BK4819_WriteRegister(BK4819_REG_70, 0);
+    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+}
+
+/* Poll the FSK FIFO; feed bits to HDLC. Returns frame length (FCS
+ * stripped, frame in h->buf) when a good UI frame completes.
+ * *busy is true while a capture is in progress (green LED, deferral). */
+static uint16_t am_rx_poll(am_hdlc_t *h, bool *busy, bool *capturing,
+                           uint32_t *captureStart)
+{
+    uint16_t bits = BK4819_ReadRegister(BK4819_REG_02) & AM_RX_IRQ_MASK;
+    if (!bits) { *busy = *capturing; return 0; }
+    BK4819_WriteRegister(BK4819_REG_02, 0);
+    if (bits & (1u << 1)) {           /* sync: flag run seen */
+        *capturing = true;
+        *captureStart = am_now_ms();
+        h->haveLast = false;
+    }
+    uint16_t done = 0;
+    if (bits & ((1u << 12) | (1u << 13))) {
+        uint8_t words = (bits & (1u << 13)) ? 8u : 4u;
+        while (words--) {
+            uint16_t w = BK4819_ReadRegister(BK4819_REG_5F);
+            for (uint8_t half = 0; half < 2u; half++) {
+                uint8_t byte = (uint8_t)(half ? (w >> 8) : w);
+                for (int8_t i = 7; i >= 0; i--) {   /* modem MSB first */
+                    uint16_t d = am_hdlc_bit(h, (uint8_t)((byte >> i) & 1u));
+                    if (d) done = d;
+                }
+            }
+        }
+    }
+    if (bits & (1u << 13)) {          /* capture finished: re-arm */
+        *capturing = false;
+        am_rx_arm();
+    }
+    *busy = *capturing;
+    return done;
+}
+
+/* ================= modal UI ================= */
+
+enum { AM_SCR_MAIN = 0, AM_SCR_INBOX, AM_SCR_EDIT };
+enum { AM_ITEM_OWN = 0, AM_ITEM_DST, AM_ITEM_PATH, AM_ITEM_LEVEL,
+       AM_ITEM_TWIST, AM_ITEM_NUM, AM_ITEM_MSG, AM_ITEM_SEND, AM_ITEM_COUNT };
+enum { AM_ACK_NONE = 0, AM_ACK_OK, AM_ACK_REJ, AM_ACK_GAVEUP, AM_ACK_WAIT };
+
+typedef struct {
+    am_profile_t p;
+    am_hdlc_t    hdlc;
+    uint8_t      screen, item, ackState, txCount, ackNum;
+    uint8_t      sentLen;
+    uint8_t      sentFrm[AM_FRAME_MAX];
+    char         inbox[AM_MSG_MAX];
+    char         inboxFrom[AM_CALL_MAX];
+    uint8_t      inboxLen, inboxFromLen, inboxSsid;
+    char         ackTo[AM_CALL_MAX];
+    uint8_t      ackToLen, ackToSsid, ackPendNum, ackedNum;
+    uint32_t     retryAt, giveUpAt, ackAt, sendReqAt, ackedAt, blankUntil;
+    bool         running, dirty, capturing;
+    uint32_t     captureStart;
+    /* editor */
+    char         edit[AM_MSG_MAX];
+    uint8_t      editLen, editMax, cursor, mode;
+    uint8_t      pendKey, pendPos;
+    uint32_t     pendAt, keyDownAt;
+    bool         pend, longFired;
+    am_profile_t backup;
+    char         note[19];
+} am_state_t;
+
+static const char *const am_path_names[4] = {
+    "DIRECT", "WIDE1-1", "WIDE1+2", "ARISS"
+};
+static const char *const am_item_names[AM_ITEM_COUNT] = {
+    "Own", "Dest", "Path", "Level", "Twist", "Msg #", "Message", "SEND"
+};
+
+static void am_line(uint8_t line, const char *s)
+{
+    UI_PrintStringSmallNormal(s, 0, 0, line);
+}
+
+static void am_draw(am_state_t *s)
+{
+    char buf[40];
+    UI_DisplayClear();
+    memset(gStatusLine, 0, sizeof(gStatusLine));
+    if (s->screen == AM_SCR_EDIT) {
+        char *o = am_put(buf, am_item_names[s->item]);
+        *o++ = ' ';
+        *o++ = s->mode == 0 ? 'A' : s->mode == 1 ? 'a' : '1';
+        *o = 0;
+        am_line(0, buf);
+        for (uint8_t r = 0; r < 3u; r++) {
+            char row[19];
+            uint8_t at = (uint8_t)(r * 18u), n = 0;
+            while (n < 18u && at + n < s->editLen) {
+                row[n] = s->edit[at + n];
+                n++;
+            }
+            row[n] = 0;
+            am_line((uint8_t)(1u + r), row);
+        }
+        /* cursor underline */
+        uint8_t cur = s->pend ? s->pendPos : s->cursor;
+        if (cur > s->editLen) cur = s->editLen;
+        uint8_t cx = (uint8_t)((cur % 18u) * 7u);
+        uint8_t cy = (uint8_t)(1u + cur / 18u);
+        if (cy < 7u)
+            for (uint8_t i = 0; i < 6u; i++)
+                gFrameBuffer[cy][cx + i] |= 0x80u;
+        am_line(6, s->note[0] ? s->note : "MENU ok EXIT cancel");
+    } else if (s->screen == AM_SCR_INBOX) {
+        char *o = am_put(buf, s->inboxFromLen ? "From " : "No message");
+        if (s->inboxFromLen)
+            o = am_put_call(o, s->inboxFrom, s->inboxFromLen, s->inboxSsid);
+        *o = 0;
+        am_line(0, buf);
+        for (uint8_t r = 0; r < 3u; r++) {
+            char row[19];
+            uint8_t at = (uint8_t)(r * 18u), n = 0;
+            while (n < 18u && at + n < s->inboxLen) {
+                row[n] = s->inbox[at + n];
+                n++;
+            }
+            row[n] = 0;
+            am_line((uint8_t)(1u + r), row);
+        }
+        am_line(6, "6/EXIT back");
+    } else {
+        am_line(0, "APRS MSG");
+        for (uint8_t i = 0; i < AM_ITEM_COUNT; i++) {
+            char *o = buf;
+            *o++ = (i == s->item) ? '>' : ' ';
+            o = am_put(o, am_item_names[i]);
+            *o++ = ' ';
+            switch (i) {
+            case AM_ITEM_OWN:
+                o = s->p.ownLen ? am_put_call(o, s->p.own, s->p.ownLen, s->p.ownSsid)
+                                : am_put(o, "-");
+                break;
+            case AM_ITEM_DST:
+                o = s->p.dstLen ? am_put_call(o, s->p.dst, s->p.dstLen, s->p.dstSsid)
+                                : am_put(o, "-");
+                break;
+            case AM_ITEM_PATH: o = am_put(o, am_path_names[s->p.path]); break;
+            case AM_ITEM_LEVEL: {
+                uint8_t v = s->p.level;
+                if (v >= 100u) { *o++ = '1'; v = (uint8_t)(v - 100u); }
+                o = am_put2(o, v);
+                break;
+            }
+            case AM_ITEM_TWIST:
+                if (s->p.twist < 0) { *o++ = '-'; *o++ = (char)('0' - s->p.twist); }
+                else *o++ = (char)('0' + s->p.twist);
+                break;
+            case AM_ITEM_NUM: o = am_put2(o, s->p.num); break;
+            case AM_ITEM_MSG: {
+                uint8_t n = s->p.msgLen > 9u ? 9u : s->p.msgLen;
+                memcpy(o, s->p.msg, n); o += n;
+                if (s->p.msgLen > 9u) *o++ = '~';
+                break;
+            }
+            default: break;
+            }
+            *o = 0;
+            if (i < 6u)
+                am_line((uint8_t)(1u + i), buf);
+            else if (i == s->item)
+                am_line(6, buf);   /* Message/SEND share the bottom line */
+        }
+        if (s->item < 6u) {
+            char *o = buf;
+            if (s->note[0]) o = am_put(o, s->note);
+            else if (s->ackState == AM_ACK_WAIT) {
+                o = am_put(o, "wait ack ");
+                o = am_put2(o, s->ackNum);
+                o = am_put(o, " try ");
+                *o++ = (char)('0' + s->txCount);
+                o = am_put(o, "/4");
+            } else if (s->ackState == AM_ACK_OK || s->ackState == AM_ACK_REJ ||
+                       s->ackState == AM_ACK_GAVEUP) {
+                o = am_put(o, s->ackState == AM_ACK_OK ? "ACK " :
+                              s->ackState == AM_ACK_REJ ? "REJ " : "no ack ");
+                o = am_put2(o, s->ackNum);
+            } else o = am_put(o, "PTT send 6 inbox");
+            *o = 0;
+            am_line(6, buf);
+        }
+    }
+    ST7565_BlitStatusLine();
+    ST7565_BlitFullScreen();
+    s->dirty = false;
+}
+
+static bool am_tx_allowed(void)
+{
+    return gCurrentVfo->Modulation == MODULATION_FM &&
+           gCurrentFunction != FUNCTION_TRANSMIT;
+}
+
+static bool am_transmit_msg(am_state_t *s)
+{
+    if (s->txCount >= AM_MAX_TX || !am_tx_allowed()) return false;
+    s->txCount++;
+    bool ok = am_transmit(&s->p, s->sentFrm, s->sentLen);
+    am_rx_arm();
+    s->blankUntil = am_now_ms() + AM_KEY_BLANK_MS;
+    s->dirty = true;
+    return ok;
+}
+
+static void am_start_send(am_state_t *s)
+{
+    if (!am_profile_complete(&s->p)) {
+        strcpy(s->note, "set Own/Dest/Msg");
+        s->dirty = true;
+        return;
+    }
+    if (!am_tx_allowed()) {
+        strcpy(s->note, "TX denied");
+        s->dirty = true;
+        return;
+    }
+    s->sentLen = am_build_frame(&s->p, s->p.dst, s->p.dstLen, s->p.dstSsid,
+                                s->p.msg, s->p.msgLen, s->p.num, s->sentFrm);
+    s->ackNum = s->p.num;
+    s->p.num = (uint8_t)(s->p.num >= 99u ? 1u : s->p.num + 1u);
+    am_save(&s->p);
+    s->txCount = 0;
+    s->note[0] = 0;
+    if (!am_transmit_msg(s)) {
+        strcpy(s->note, "TX failed");
+        s->dirty = true;
+        return;
+    }
+    uint32_t now = am_now_ms();
+    s->ackState = AM_ACK_WAIT;
+    s->retryAt = now + AM_RETRY_MS;
+    s->giveUpAt = now + AM_GIVEUP_MS;
+    s->dirty = true;
+}
+
+static void am_on_rx(am_state_t *s, const am_rx_t *r)
+{
+    if (r->kind == AM_RX_ACK || r->kind == AM_RX_REJ) {
+        if (s->ackState == AM_ACK_WAIT && r->num == s->ackNum &&
+            am_eq_call(r->src, r->srcLen, s->p.dst, s->p.dstLen)) {
+            s->ackState = (r->kind == AM_RX_ACK) ? AM_ACK_OK : AM_ACK_REJ;
+            s->dirty = true;
+        }
+        return;
+    }
+    if (r->kind != AM_RX_MSG) return;
+    memcpy(s->inbox, r->text, r->textLen);
+    s->inboxLen = r->textLen;
+    memcpy(s->inboxFrom, r->src, r->srcLen);
+    s->inboxFromLen = r->srcLen;
+    s->inboxSsid = r->srcSsid;
+    if (s->screen == AM_SCR_MAIN) s->screen = AM_SCR_INBOX;
+    s->dirty = true;
+    if (!r->num) return;
+    uint32_t now = am_now_ms();
+    if (s->ackedAt && r->num == s->ackedNum && r->srcSsid == s->ackToSsid &&
+        am_eq_call(r->src, r->srcLen, s->ackTo, s->ackToLen) &&
+        (int32_t)(now - s->ackedAt) < (int32_t)AM_ACK_DEDUP_MS)
+        return;
+    memcpy(s->ackTo, r->src, r->srcLen);
+    s->ackToLen = r->srcLen;
+    s->ackToSsid = r->srcSsid;
+    s->ackPendNum = r->num;
+    uint32_t at = now + AM_ACK_DELAY_MS;
+    if (s->ackedAt && (int32_t)(at - s->ackedAt) < (int32_t)AM_ACK_RATE_MS)
+        at = s->ackedAt + AM_ACK_RATE_MS;
+    s->ackAt = at;
+}
+
+static bool am_due(uint32_t now, uint32_t at, uint32_t defer, bool busy)
+{
+    int32_t d = (int32_t)(now - at);
+    return d >= 0 && (!busy || d >= (int32_t)defer);
+}
+
+static void am_house(am_state_t *s, bool busy)
+{
+    uint32_t now = am_now_ms();
+    if (s->sendReqAt && am_due(now, s->sendReqAt, AM_SEND_DEFER_MS, busy)) {
+        s->sendReqAt = 0;
+        am_start_send(s);
+    }
+    if (s->ackAt && am_due(now, s->ackAt, AM_ACK_DEFER_MS, busy)) {
+        bool fresh = (int32_t)(now - s->ackAt) < (int32_t)AM_ACK_DEFER_MS;
+        s->ackAt = 0;
+        if (fresh && am_profile_complete(&s->p) && am_tx_allowed()) {
+            char ack[6] = "ack";
+            am_put2(ack + 3, s->ackPendNum);
+            uint8_t frame[AM_FRAME_MAX];
+            uint8_t n = am_build_frame(&s->p, s->ackTo, s->ackToLen,
+                                       s->ackToSsid, ack, 5, 0, frame);
+            if (am_transmit(&s->p, frame, n)) {
+                s->ackedNum = s->ackPendNum;
+                s->ackedAt = am_now_ms();
+            }
+            am_rx_arm();
+            s->blankUntil = am_now_ms() + AM_KEY_BLANK_MS;
+            s->dirty = true;
+        }
+    }
+    if (s->ackState == AM_ACK_WAIT &&
+        am_due(now, s->retryAt, AM_RETRY_DEFER_MS, busy)) {
+        if (s->txCount >= AM_MAX_TX || (int32_t)(now - s->giveUpAt) >= 0) {
+            s->ackState = AM_ACK_GAVEUP;
+            s->dirty = true;
+        } else if (am_transmit_msg(s)) {
+            s->retryAt = am_now_ms() + AM_RETRY_MS;
+        } else {
+            s->retryAt = now + 5000u;
+        }
+    }
+}
+
+/* ---- editor ---- */
+static void am_edit_open(am_state_t *s)
+{
+    s->backup = s->p;
+    s->note[0] = 0;
+    s->pend = false;
+    s->cursor = 0;
+    if (s->item == AM_ITEM_MSG) {
+        memcpy(s->edit, s->p.msg, s->p.msgLen);
+        s->editLen = s->p.msgLen;
+        s->editMax = AM_MSG_MAX;
+        s->mode = 0;
+    } else {
+        const bool own = s->item == AM_ITEM_OWN;
+        char *o = am_put_call(s->edit,
+                              own ? s->p.own : s->p.dst,
+                              own ? s->p.ownLen : s->p.dstLen,
+                              own ? s->p.ownSsid : s->p.dstSsid);
+        s->editLen = (uint8_t)(o - s->edit);
+        s->editMax = AM_CALL_MAX + 3u;
+        s->mode = 0;
+    }
+    s->cursor = s->editLen;
+    s->screen = AM_SCR_EDIT;
+    s->dirty = true;
+}
+
+static bool am_edit_commit(am_state_t *s)
+{
+    if (s->item == AM_ITEM_MSG) {
+        memcpy(s->p.msg, s->edit, s->editLen);
+        s->p.msgLen = s->editLen;
+    } else {
+        const bool own = s->item == AM_ITEM_OWN;
+        char call[AM_CALL_MAX];
+        uint8_t len, ssid;
+        if (!am_parse_station(s->edit, s->editLen, call, &len, &ssid)) {
+            strcpy(s->note, "bad CALL-SSID");
+            s->dirty = true;
+            return false;
+        }
+        memcpy(own ? s->p.own : s->p.dst, call, len);
+        if (own) { s->p.ownLen = len; s->p.ownSsid = ssid; }
+        else     { s->p.dstLen = len; s->p.dstSsid = ssid; }
+    }
+    am_save(&s->p);
+    s->screen = AM_SCR_MAIN;
+    s->note[0] = 0;
+    s->dirty = true;
+    return true;
+}
+
+static void am_edit_key(am_state_t *s, KEY_Code_t key, bool pressed, uint32_t now)
+{
+    if (!pressed) {
+        if (s->pend && !s->longFired)
+            s->pendAt = now;    /* settle timer runs from release */
+        return;
+    }
+    s->note[0] = 0;
+    if (key == KEY_EXIT) {
+        s->p = s->backup;
+        s->screen = AM_SCR_MAIN;
+        s->dirty = true;
+        return;
+    }
+    if (key == KEY_MENU) { am_edit_commit(s); return; }
+    if (key == KEY_STAR) {
+        s->mode = (uint8_t)((s->mode + 1u) % (s->item == AM_ITEM_MSG ? 3u : 2u));
+        if (s->mode == 1 && s->item != AM_ITEM_MSG) s->mode = 2;
+        s->dirty = true;
+        return;
+    }
+    if (key == KEY_F) {                     /* backspace */
+        s->pend = false;
+        if (s->cursor > 0) {
+            memmove(s->edit + s->cursor - 1, s->edit + s->cursor,
+                    (size_t)(s->editLen - s->cursor));
+            s->cursor--;
+            s->editLen--;
+        }
+        s->dirty = true;
+        return;
+    }
+    if (key == KEY_UP || key == KEY_DOWN) {
+        s->pend = false;
+        if (key == KEY_UP)
+            s->cursor = s->cursor ? (uint8_t)(s->cursor - 1u) : s->editLen;
+        else
+            s->cursor = s->cursor < s->editLen ? (uint8_t)(s->cursor + 1u) : 0;
+        s->dirty = true;
+        return;
+    }
+    if (key > KEY_9) return;
+    if (s->item != AM_ITEM_MSG && key == KEY_0) return;  /* no space in call */
+    if (s->pend && s->pendKey == (uint8_t)key && s->mode != 2) {
+        uint8_t pos = (uint8_t)((s->pendPos + 1u) % am_keymap_len((uint8_t)key));
+        s->pendPos = pos;
+        s->edit[s->cursor - 1u] = am_multitap((uint8_t)key, pos, s->mode);
+        s->pendAt = now;
+        s->dirty = true;
+        return;
+    }
+    if (s->editLen >= s->editMax) return;
+    memmove(s->edit + s->cursor + 1, s->edit + s->cursor,
+            (size_t)(s->editLen - s->cursor));
+    s->edit[s->cursor] = am_multitap((uint8_t)key, 0, s->mode);
+    s->cursor++;
+    s->editLen++;
+    s->pend = s->mode != 2;
+    s->pendKey = (uint8_t)key;
+    s->pendPos = 0;
+    s->pendAt = now;
+    s->longFired = false;
+    s->keyDownAt = now;
+    s->dirty = true;
+}
+
+static void am_main_key(am_state_t *s, KEY_Code_t key, uint32_t now)
+{
+    s->note[0] = 0;
+    if (key == KEY_EXIT) {
+        if (s->screen == AM_SCR_INBOX) { s->screen = AM_SCR_MAIN; s->dirty = true; }
+        else s->running = false;
+        return;
+    }
+    if (s->screen == AM_SCR_INBOX) {
+        if (key == KEY_6 || key == KEY_MENU) {
+            s->screen = AM_SCR_MAIN;
+            s->dirty = true;
+        }
+        return;
+    }
+    switch (key) {
+    case KEY_UP:
+        s->item = s->item ? (uint8_t)(s->item - 1u) : AM_ITEM_COUNT - 1u;
+        break;
+    case KEY_DOWN:
+        s->item = (uint8_t)((s->item + 1u) % AM_ITEM_COUNT);
+        break;
+    case KEY_6:
+        s->screen = AM_SCR_INBOX;
+        break;
+    case KEY_PTT:
+    case KEY_MENU:
+        if (key == KEY_MENU && s->item != AM_ITEM_SEND) {
+            if (s->item == AM_ITEM_OWN || s->item == AM_ITEM_DST ||
+                s->item == AM_ITEM_MSG) {
+                am_edit_open(s);
+                return;
+            }
+            /* value rows: MENU steps forward, UP/DOWN handled below */
+            switch (s->item) {
+            case AM_ITEM_PATH:  s->p.path = (uint8_t)((s->p.path + 1u) & 3u); break;
+            case AM_ITEM_LEVEL:
+                s->p.level = s->p.level >= 124u ? 10u : (uint8_t)(s->p.level + 4u);
+                break;
+            case AM_ITEM_TWIST:
+                s->p.twist = s->p.twist >= 8 ? -4 : (int8_t)(s->p.twist + 1);
+                break;
+            case AM_ITEM_NUM:
+                s->p.num = s->p.num >= 99u ? 1u : (uint8_t)(s->p.num + 1u);
+                break;
+            default: break;
+            }
+            am_save(&s->p);
+            break;
+        }
+        if ((int32_t)(now - s->blankUntil) < 0) return;
+        if (s->ackState == AM_ACK_WAIT) {
+            if (s->txCount < AM_MAX_TX) s->retryAt = now;
+        } else {
+            s->sendReqAt = now | 1u;
+        }
+        break;
+    default:
+        return;
+    }
+    s->dirty = true;
+}
+
+void APP_RunAprsMsg(void)
+{
+    static am_state_t s;
+    memset(&s, 0, sizeof(s));
+    am_load(&s.p);
+    s.running = true;
+    s.dirty = true;
+
+    BACKLIGHT_TurnOn();
+    AUDIO_AudioPathOff();
+    BK4819_SetAF(BK4819_AF_MUTE);
+    am_rx_arm();
+
+    KEY_Code_t held = KEY_INVALID;
+    uint8_t greenHold = 0, busySlots = 0;
+    while (s.running) {
+        bool busy = false;
+        uint16_t done = am_rx_poll(&s.hdlc, &busy, &s.capturing,
+                                   &s.captureStart);
+        if (done) {
+            am_rx_t r;
+            am_parse_frame(&s.p, s.hdlc.buf, done, &r);
+            am_on_rx(&s, &r);
+        }
+        if (s.capturing &&
+            (int32_t)(am_now_ms() - s.captureStart) > 3000) {
+            s.capturing = false;      /* stuck capture: re-arm */
+            am_rx_arm();
+        }
+        /* green = RX only, debounced like the K1: 4 busy slots + hold.
+         * Busy here is a flag-sync capture in progress. */
+        if (busy) {
+            if (++busySlots >= 4u) {
+                if (!greenHold)
+                    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
+                greenHold = 30u;
+            }
+        } else {
+            busySlots = 0;
+            if (greenHold && !--greenHold)
+                BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+        }
+
+        KEY_Code_t key = KEYBOARD_Poll();
+        uint32_t now = am_now_ms();
+        if (key != held) {
+            if (key != KEY_INVALID) {
+                if (s.screen == AM_SCR_EDIT) am_edit_key(&s, key, true, now);
+                else am_main_key(&s, key, now);
+            } else if (s.screen == AM_SCR_EDIT) {
+                am_edit_key(&s, held, false, now);
+            }
+            held = key;
+        }
+        /* editor long-press types the digit; pending char settles */
+        if (s.screen == AM_SCR_EDIT && s.pend) {
+            if (held != KEY_INVALID && !s.longFired &&
+                (int32_t)(now - s.keyDownAt) >= 400) {
+                s.edit[s.cursor - 1u] = (char)('0' + s.pendKey);
+                s.pend = false;
+                s.longFired = true;
+                s.dirty = true;
+            } else if (held == KEY_INVALID &&
+                       (int32_t)(now - s.pendAt) >= 800) {
+                s.pend = false;
+                s.dirty = true;
+            }
+        }
+
+        am_house(&s, busy);
+        if (s.dirty) am_draw(&s);
+        SYSTEM_DelayMs(10);
+    }
+
+    am_rx_stop();
+    BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
+    RADIO_SetupRegisters(true);
+    gUpdateDisplay = true;
+    gUpdateStatus = true;
+}
+#endif /* APRSMSG_HOST_TEST */

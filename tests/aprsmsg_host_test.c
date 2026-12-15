@@ -1,0 +1,132 @@
+/* Host tests for the APRS MSG core in app/aprsmsg.c.
+ * Build: gcc -DAPRSMSG_HOST_TEST -Wall -Wextra -o /tmp/am_test \
+ *          tests/aprsmsg_host_test.c && /tmp/am_test */
+#include <stdio.h>
+#include <assert.h>
+#include "../app/aprsmsg.c"
+
+static int checks;
+#define CHECK(x) do { checks++; assert(x); } while (0)
+
+/* Feed a frame through HDLC encode (flags, stuffing, NRZI) into the
+ * decoder, as the BK4819 FSK FIFO would deliver line levels. */
+static uint16_t loopback(const uint8_t *frame, uint8_t n, am_hdlc_t *h)
+{
+    uint8_t level = 1, ones = 0;
+    uint16_t done = 0;
+    for (int i = -40; i < n + 3; i++) {
+        uint8_t byte = (i < 0 || i >= n) ? 0x7E : frame[i];
+        bool stuff = i >= 0 && i < n;
+        for (int bit = 0; bit < 8; bit++) {
+            uint8_t b = (byte >> bit) & 1u;
+            if (!b) level ^= 1u;
+            uint16_t d = am_hdlc_bit(h, level);
+            if (d) done = d;
+            if (stuff) {
+                if (!b) ones = 0;
+                else if (++ones == 5) {
+                    level ^= 1u;    /* stuffed 0 = transition */
+                    d = am_hdlc_bit(h, level);
+                    if (d) done = d;
+                    ones = 0;
+                }
+            }
+        }
+    }
+    return done;
+}
+
+int main(void)
+{
+    am_profile_t p;
+    am_defaults(&p);
+    CHECK(p.ownSsid == 7 && p.level == 66 && p.num == 1);
+    CHECK(p.msgLen == 5 && memcmp(p.msg, "HELLO", 5) == 0);
+    CHECK(!am_profile_complete(&p));          /* no own/dest yet */
+
+    /* station parsing */
+    char call[6]; uint8_t len, ssid;
+    CHECK(am_parse_station("VA3EMQ-7", 8, call, &len, &ssid));
+    CHECK(len == 6 && ssid == 7 && memcmp(call, "VA3EMQ", 6) == 0);
+    CHECK(am_parse_station("VA3EFZ", 6, call, &len, &ssid) && ssid == 0);
+    CHECK(am_parse_station("VA3EFZ-0", 8, call, &len, &ssid) && ssid == 0);
+    CHECK(am_parse_station("N0CALL-15", 9, call, &len, &ssid) && ssid == 15);
+    CHECK(!am_parse_station("VA3EFZ-16", 9, call, &len, &ssid));
+    CHECK(!am_parse_station("-7", 2, call, &len, &ssid));
+    CHECK(!am_parse_station("VA3EFZZ-7", 9, call, &len, &ssid));
+    CHECK(!am_parse_station("VA3-EFZ", 7, call, &len, &ssid));
+    CHECK(!am_parse_station("va3emq-7", 8, call, &len, &ssid));
+    CHECK(am_parse_station("", 0, call, &len, &ssid) && len == 0);
+
+    /* profile for frame tests: VA3EMQ-7 -> VA3EFZ-7 DIRECT */
+    memcpy(p.own, "VA3EMQ", 6); p.ownLen = 6;
+    memcpy(p.dst, "VA3EFZ", 6); p.dstLen = 6; p.dstSsid = 7;
+    CHECK(am_profile_complete(&p));
+
+    uint8_t frame[AM_FRAME_MAX];
+    uint8_t n = am_build_frame(&p, p.dst, p.dstLen, p.dstSsid,
+                               p.msg, p.msgLen, 4, frame);
+    /* dest APZK5, src VA3EMQ-7 last, UI, :VA3EFZ-7 :HELLO{04 + FCS */
+    CHECK(n == 7 + 7 + 2 + 1 + 9 + 1 + 5 + 3 + 2);
+    CHECK(memcmp(frame + 16, ":VA3EFZ-7 :HELLO{04", 19) == 0);
+    uint16_t crc = 0xFFFF;
+    for (int i = 0; i < n; i++) crc = am_crc_byte(crc, frame[i]);
+    CHECK(crc == 0xF0B8);
+
+    /* paths */
+    p.path = 2;
+    n = am_build_frame(&p, p.dst, p.dstLen, p.dstSsid, p.msg, p.msgLen, 1, frame);
+    CHECK(n == 7 + 7 + 14 + 2 + 1 + 9 + 1 + 5 + 3 + 2);
+    p.path = 0;
+
+    /* HDLC loopback + parse: message to us from VA3EFZ-7 */
+    am_profile_t q;
+    am_defaults(&q);
+    memcpy(q.own, "VA3EFZ", 6); q.ownLen = 6; q.ownSsid = 7;
+    memcpy(q.dst, "VA3EMQ", 6); q.dstLen = 6; q.dstSsid = 7;
+    n = am_build_frame(&p, p.dst, p.dstLen, p.dstSsid, "HELLO", 5, 4, frame);
+    am_hdlc_t h; memset(&h, 0, sizeof(h));
+    uint16_t done = loopback(frame, n, &h);
+    CHECK(done == n - 2);
+    am_rx_t r;
+    am_parse_frame(&q, h.buf, done, &r);
+    CHECK(r.kind == AM_RX_MSG && r.num == 4);
+    CHECK(r.srcLen == 6 && memcmp(r.src, "VA3EMQ", 6) == 0 && r.srcSsid == 7);
+    CHECK(r.textLen == 5 && memcmp(r.text, "HELLO", 5) == 0);
+
+    /* ack with Kenwood CR, addressed to VA3EMQ-7 from VA3EFZ-7 */
+    n = am_build_frame(&q, q.dst, q.dstLen, q.dstSsid, "ack04\r", 6, 0, frame);
+    memset(&h, 0, sizeof(h));
+    done = loopback(frame, n, &h);
+    CHECK(done == n - 2);
+    am_parse_frame(&p, h.buf, done, &r);
+    CHECK(r.kind == AM_RX_ACK && r.num == 4);
+
+    /* rej, wrong SSID ignored, no-SSID addressee accepted, own echo ignored */
+    n = am_build_frame(&q, "VA3EMQ", 6, 9, "rej04", 5, 0, frame);
+    am_parse_frame(&p, frame, n - 2, &r);
+    CHECK(r.kind == AM_RX_IGNORE);
+    n = am_build_frame(&q, "VA3EMQ", 6, 0, "HI", 2, 0, frame);
+    am_parse_frame(&p, frame, n - 2, &r);
+    CHECK(r.kind == AM_RX_MSG && r.num == 0);
+    n = am_build_frame(&p, p.dst, p.dstLen, p.dstSsid, "HELLO", 5, 4, frame);
+    am_parse_frame(&p, frame, n - 2, &r);
+    CHECK(r.kind == AM_RX_IGNORE);            /* own echo (addr is dst, not us) */
+
+    /* corrupted frame fails FCS in loopback */
+    frame[20] ^= 0xFF;
+    memset(&h, 0, sizeof(h));
+    CHECK(loopback(frame, n, &h) == 0);
+
+    /* multi-tap */
+    CHECK(am_multitap(2, 0, 0) == 'A');
+    CHECK(am_multitap(2, 3, 0) == '2');
+    CHECK(am_multitap(7, 3, 0) == 'S');
+    CHECK(am_multitap(1, 0, 0) == '-');
+    CHECK(am_multitap(0, 0, 0) == ' ');
+    CHECK(am_multitap(2, 0, 1) == 'a');
+    CHECK(am_multitap(5, 0, 2) == '5');
+
+    printf("aprsmsg host tests: %d checks passed\n", checks);
+    return 0;
+}

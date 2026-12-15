@@ -15,6 +15,7 @@ ENABLE_TX1750                   ?= 1
 ENABLE_PWRON_PASSWORD           ?= 0
 ENABLE_DTMF_CALLING             ?= 0
 ENABLE_FLASHLIGHT               ?= 1
+ENABLE_APRS_MSG                 ?= 1
 
 # ---- CUSTOM MODS ----
 ENABLE_SPECTRUM                 ?= 0
@@ -159,6 +160,9 @@ ifeq ($(ENABLE_FMRADIO),1)
 	OBJS += app/fm.o
 endif
 OBJS += app/generic.o
+ifeq ($(ENABLE_APRS_MSG),1)
+	OBJS += app/aprsmsg.o
+endif
 OBJS += app/main.o
 OBJS += app/menu.o
 ifeq ($(ENABLE_SPECTRUM), 1)
@@ -434,6 +438,9 @@ ifeq ($(ENABLE_AGC_SHOW_DATA),1)
 endif
 ifeq ($(ENABLE_FLASHLIGHT),1)
 	CFLAGS  += -DENABLE_FLASHLIGHT
+endif
+ifeq ($(ENABLE_APRS_MSG),1)
+	CFLAGS  += -DENABLE_APRS_MSG
 endif
 ifeq ($(ENABLE_UART_RW_BK_REGS),1)
 	CFLAGS  += -DENABLE_UART_RW_BK_REGS

@@ -34,6 +34,9 @@
 #ifdef ENABLE_FEAT_F4HWN_GAME
 #include "app/breakout.h"
 #endif
+#ifdef ENABLE_APRS_MSG
+#include "app/aprsmsg.h"
+#endif
 
 #include "audio.h"
 #include "board.h"
@@ -112,6 +115,9 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
         case KEY_0:
             #ifdef ENABLE_FMRADIO
                 ACTION_FM();
+            #elif defined(ENABLE_APRS_MSG)
+                APP_RunAprsMsg();
+                gRequestDisplayScreen = DISPLAY_MAIN;
             #endif
             break;
 

@@ -29,6 +29,9 @@
     #include "app/fm.h"
 #endif
 #include "app/scanner.h"
+#ifdef ENABLE_APRS_MSG
+    #include "app/aprsmsg.h"
+#endif
 #include "audio.h"
 #include "bsp/dp32g030/gpio.h"
 #ifdef ENABLE_FMRADIO
@@ -60,6 +63,11 @@ inline static void ACTION_ScanRestart() { ACTION_Scan(true); };
 
 void (*action_opt_table[])(void) = {
     [ACTION_OPT_NONE] = &FUNCTION_NOP,
+#ifdef ENABLE_APRS_MSG
+    [ACTION_OPT_APRS_MSG] = &APP_RunAprsMsg,
+#else
+    [ACTION_OPT_APRS_MSG] = &FUNCTION_NOP,
+#endif
     [ACTION_OPT_POWER] = &ACTION_Power,
     [ACTION_OPT_MONITOR] = &ACTION_Monitor,
     [ACTION_OPT_SCAN] = &ACTION_ScanRestart,
