@@ -1438,6 +1438,8 @@ static void am_enter(void)
     if (gTxVfo->Modulation != MODULATION_APRS)
         am_prevMod = gTxVfo->Modulation;
     am_active = true;
+    g_SquelchLost = false;  /* no stale squelch-open icon on entry;
+                             * squelch IRQ sets it on real carrier */
     am_background = true;
     am_irq_latch = 0;
     am_s.capturing = false;

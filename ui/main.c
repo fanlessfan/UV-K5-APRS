@@ -423,10 +423,14 @@ void DisplayRSSIBar(const bool now)
         memset(pLine, 0, 23);
 #ifdef ENABLE_APRS_MSG
     /* APRS receiver is forced open for the FSK demod, so this runs
-     * even idle. Display only: hide the antenna/bars icon until a
-     * carrier lifts RSSI to level 1+, like FM/AM squelch-open.
-     * Demod/receive state untouched. */
-    if (!APP_AprsActive() || Level > 0)
+     * even idle, and idle noise alone clears the level-1 RSSI
+     * threshold. Display only: gate the antenna/bars icon on the
+     * stock squelch-open flag (g_SquelchLost, set by the squelch
+     * IRQ in CheckRadioInterrupts), the same condition that puts
+     * FM/AM into receive. Demod/receive state untouched. The
+     * memset above already cleared the icon area, so skipping the
+     * draw hides it; this runs every 500 ms, no stale icon. */
+    if (!APP_AprsActive() || g_SquelchLost)
 #endif
         DrawSmallAntennaAndBars(pLine, Level);
     if (now)
@@ -1109,7 +1113,12 @@ void UI_DisplayMain(void)
                         Level = gVFO_RSSI_bar_level[vfo_num];
                 #endif
             }
-            if(Level >= 0)
+            if(Level >= 0
+#ifdef ENABLE_APRS_MSG
+                /* APRS: same squelch-open gate as DisplayRSSIBar */
+                && (!APP_AprsActive() || mode == VFO_MODE_TX || g_SquelchLost)
+#endif
+            )
                 DrawSmallAntennaAndBars(p_line1 + LCD_WIDTH, Level);
         }
 
