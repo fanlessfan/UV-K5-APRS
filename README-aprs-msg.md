@@ -27,8 +27,9 @@ compiled out (`ENABLE_AUDIO_BAR=0`, `ENABLE_RSSI_BAR=0`).
   (`PTT` ready / `wait ackNN try n/4` / `ACK NN` / `no ack`).
   RX runs as a background task; it keeps listening while MENU is
   open (TX defers until back on the main screen).
-- **EXIT** on the main screen, or Mode -> FM/AM/USB, leaves APRS and
-  restores the previous mode/RF state. Dual watch, scan, VOX and
+- **EXIT** on the main screen does not leave APRS. Only changing
+  Mode -> FM/AM/USB in MENU (or the demodulator-cycle side key)
+  leaves APRS and restores the RF state. Dual watch, scan, VOX and
   power save are inhibited in APRS mode; frequency/channel keys and
   F+2 (A/B) / F+6 (power) still work and re-arm RX.
 - Listens/sends on the **TX VFO frequency and power**, forced
@@ -94,8 +95,8 @@ Build: `make` (APRS MSG on by default; `ENABLE_APRS_MSG=0` returns
 to the exact stock size). Packed bin needs `crcmod`
 (`pip install crcmod`) or any fw-pack equivalent.
 
-Sizes (default build): flash text 61328 + data 20 = 61348 of 61439
-(web-flasher limit; 91 free); RAM data+bss 3544 of 16384. Stock
+Sizes (default build): flash text 61336 + data 20 = 61356 of 61439
+(web-flasher limit; 83 free); RAM data+bss 3544 of 16384. Stock
 without APRS MSG: 53824 + 20. Flash trades for APRS integration:
 audio/mic bar, RSSI bar, 1750 Hz tone burst (`ENABLE_TX1750=0`),
 display invert (`ENABLE_FEAT_F4HWN_INV=0`) and flashlight
@@ -113,7 +114,8 @@ display invert (`ENABLE_FEAT_F4HWN_INV=0`) and flashlight
    only, not ACK/retransmit copy), inbox shows it, green LED during
    reception, red auto-ack burst, D75 stops retrying.
 4. D75 off: K5 retries at 30 s intervals, four transmissions max,
-   then `no ack`. EXIT responsive throughout except the ~1 s TX.
+   then `no ack`. Keys responsive throughout except the ~1 s TX;
+   EXIT stays in APRS (leave via MENU Mode change).
 5. Invalid profile (clear Own): PTT refuses, nothing transmits.
 
 ## Limitations

@@ -626,9 +626,8 @@ static void MAIN_Key_EXIT(bool bKeyPressed, bool bKeyHeld)
         {
             if (gScanStateDir == SCAN_OFF) {
                 if (gInputBoxIndex == 0) {
-#ifdef ENABLE_APRS_MSG
-                    APP_AprsExit();   /* EXIT leaves APRS mode */
-#endif
+                    /* EXIT does not leave APRS mode; only a Mode
+                     * change in MENU (or demod cycle) does. */
                     return;
                 }
                 gInputBox[--gInputBoxIndex] = 10;

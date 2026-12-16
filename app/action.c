@@ -293,8 +293,13 @@ void ACTION_SwitchDemodul(void)
 #ifdef ENABLE_APRS_MSG
         if (gTxVfo->Modulation == MODULATION_APRS)
             APP_RequestAprsMsg(prev);
-        else if (prev == MODULATION_APRS)
-            APP_AprsExit();   /* restores mode before APRS */
+        else if (prev == MODULATION_APRS) {
+            /* Cycle out of APRS: exit restores the RF snapshot and
+             * pre-APRS mode; re-apply the cycled-to mode (FM). */
+            ModulationMode_t next = gTxVfo->Modulation;
+            APP_AprsExit();
+            gTxVfo->Modulation = next;
+        }
 #endif
     }
 }
