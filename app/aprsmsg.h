@@ -1,14 +1,34 @@
-/* APRS MSG for UV-K5 V1: directed APRS messenger, resident modal screen.
- * Port of the UV-K1 APRS CFG + APRS MSG overlay apps (fanlessfan/uv-k1-aprs-msg)
- * merged into one resident screen. Apache License 2.0. */
+/* APRS MSG for UV-K5 V1: directed APRS messenger, integrated mode.
+ * Port of the UV-K1 APRS CFG + APRS MSG overlay apps (fanlessfan/uv-k1-aprs-msg).
+ * Apache License 2.0. */
 #ifndef APP_APRSMSG_H
 #define APP_APRSMSG_H
 #include <stdbool.h>
+#include <stdint.h>
 
-void APP_RunAprsMsg(void);
-/* Mode menu / demod cycle selected APRS: remember previous mode,
- * open screen from main loop. APRS mode is transient, never stored. */
+/* APRS is a Mode (FM/AM/USB/APRS): entering it keeps the normal main
+ * screen (top = frequency/VFO, mode indicator APRS, bottom = APRS
+ * info) and runs RX as a background task in the main loop. Config
+ * lives in the main MENU (ApOwn/ApDst/ApPath/ApLvl/ApTwst/ApNum/ApMsg).
+ * APRS mode is transient, never stored to channel EEPROM. */
 void APP_RequestAprsMsg(unsigned prevModulation);
 bool APP_AprsMsgPending(void);
+void APP_RunAprsMsg(void);          /* pending enter / text edit */
+bool APP_AprsActive(void);
+void APP_AprsExit(void);            /* restore previous mode/RF state */
+void APP_AprsTask(void);            /* 10 ms main-loop task */
+void APP_AprsIrqBits(uint16_t raw); /* FSK bits from CheckRadioInterrupts */
+bool APP_AprsPtt(void);             /* true: PTT consumed as APRS send */
+void APP_AprsReconfigure(void);     /* after VFO retune/reconfigure */
+void APP_AprsDrawBottom(void);      /* main-screen lines 4-7 */
+
+/* menu config ids */
+enum { AM_CFG_OWN = 0, AM_CFG_DST, AM_CFG_PATH, AM_CFG_LEVEL,
+       AM_CFG_TWIST, AM_CFG_NUM, AM_CFG_MSG };
+int  APP_AprsCfgGet(uint8_t id);
+void APP_AprsCfgSet(uint8_t id, int value);
+void APP_AprsCfgText(uint8_t id, char *buf);   /* buf >= 20 */
+void APP_AprsCfgEdit(uint8_t id);              /* text items */
+const char *APP_AprsPathName(uint8_t path);
 
 #endif

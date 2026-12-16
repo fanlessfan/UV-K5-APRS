@@ -176,6 +176,9 @@ void Main(void)
             #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
                 gMenuCursor += 1; // move to hidden section, fix me if change... !!!
             #endif
+            #ifdef ENABLE_APRS_MSG
+                gMenuCursor += 7; // ApOwn..ApMsg config items
+            #endif
             gSubMenuSelection = gSetting_F_LOCK;
         #endif
     }

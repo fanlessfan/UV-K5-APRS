@@ -497,6 +497,10 @@ static_assert(ARRAY_SIZE(HandleFunction_fn_table) == FUNCTION_N_ELEM);
 
 static void HandleFunction(void)
 {
+#ifdef ENABLE_APRS_MSG
+    if (APP_AprsActive() && gCurrentFunction != FUNCTION_TRANSMIT)
+        return;   /* APRS task owns receive state */
+#endif
     HandleFunction_fn_table[gCurrentFunction]();
 }
 
@@ -687,6 +691,10 @@ static void CheckRadioInterrupts(void)
         } interrupts;
 
         interrupts.__raw = BK4819_ReadRegister(BK4819_REG_02);
+#ifdef ENABLE_APRS_MSG
+        if (APP_AprsActive())
+            APP_AprsIrqBits(interrupts.__raw);
+#endif
 
         // 0 = no phase shift
         // 1 = 120deg phase shift
@@ -696,7 +704,11 @@ static void CheckRadioInterrupts(void)
 //      if (ctcss_shift > 0)
 //          g_CTCSS_Lost = true;
 
-        if (interrupts.dtmf5ToneFound) {    
+#ifdef ENABLE_APRS_MSG
+        if (interrupts.dtmf5ToneFound && !APP_AprsActive()) {
+#else
+        if (interrupts.dtmf5ToneFound) {
+#endif
             const char c = DTMF_GetCharacter(BK4819_GetDTMF_5TONE_Code()); // save the RX'ed DTMF character
             if (c != 0xff) {
                 if (gCurrentFunction != FUNCTION_TRANSMIT) {
@@ -778,6 +790,9 @@ static void CheckRadioInterrupts(void)
 
         if (interrupts.sqlLost) {
             g_SquelchLost = true;
+#ifdef ENABLE_APRS_MSG
+            if (!APP_AprsActive())   /* green = APRS RX only */
+#endif
             BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
             #ifdef ENABLE_FEAT_F4HWN_RX_TX_TIMER
                 gRxTimerCountdown_500ms = 7200;
@@ -786,6 +801,9 @@ static void CheckRadioInterrupts(void)
 
         if (interrupts.sqlFound) {
             g_SquelchLost = false;
+#ifdef ENABLE_APRS_MSG
+            if (!APP_AprsActive())
+#endif
             BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
         }
 
@@ -1029,6 +1047,9 @@ void APP_Update(void)
 
     // toggle between the VFO's if dual watch is enabled
     if (!SCANNER_IsScanning()
+#ifdef ENABLE_APRS_MSG
+        && !APP_AprsActive()
+#endif
         && gEeprom.DUAL_WATCH != DUAL_WATCH_OFF
         && gScheduleDualWatch
         && gScanStateDir == SCAN_OFF
@@ -1065,13 +1086,20 @@ void APP_Update(void)
 #endif
 
 #ifdef ENABLE_VOX
-    if (gEeprom.VOX_SWITCH)
+    if (gEeprom.VOX_SWITCH
+#ifdef ENABLE_APRS_MSG
+        && !APP_AprsActive()
+#endif
+    )
         HandleVox();
 #endif
 
     if (gSchedulePowerSave) {
         if (gPttIsPressed
             || gKeyBeingHeld
+#ifdef ENABLE_APRS_MSG
+            || APP_AprsActive()
+#endif
             || gEeprom.BATTERY_SAVE == 0
             || gScanStateDir != SCAN_OFF
             || gCssBackgroundScan
@@ -1379,6 +1407,10 @@ void APP_TimeSlice10ms(void)
 
     if (gCurrentFunction != FUNCTION_POWER_SAVE || !gRxIdleMode)
         CheckRadioInterrupts();
+
+#ifdef ENABLE_APRS_MSG
+    APP_AprsTask();
+#endif
 
     if (gCurrentFunction == FUNCTION_TRANSMIT)
     {   // transmitting
@@ -2242,6 +2274,9 @@ Skip:
 
         gFlagReconfigureVfos        = false;
 
+#ifdef ENABLE_APRS_MSG
+        APP_AprsReconfigure();   /* retune: re-force RF + re-arm RX */
+#endif
         if (gMonitor)
             ACTION_Monitor();   // 1of11
     }

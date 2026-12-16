@@ -18,6 +18,9 @@
 #include <stdlib.h>  // abs()
 
 #include "app/chFrScanner.h"
+#ifdef ENABLE_APRS_MSG
+    #include "app/aprsmsg.h"
+#endif
 #include "app/dtmf.h"
 #ifdef ENABLE_AM_FIX
     #include "am_fix.h"
@@ -55,6 +58,10 @@ center_line_t center_line = CENTER_LINE_NONE;
 
     static bool isMainOnly()
     {
+#ifdef ENABLE_APRS_MSG
+        if (APP_AprsActive())
+            return true;   /* APRS: TX VFO on top, APRS info below */
+#endif
         return (gEeprom.DUAL_WATCH == DUAL_WATCH_OFF) && (gEeprom.CROSS_BAND_RX_TX == CROSS_BAND_OFF);
     }
 #endif
@@ -993,7 +1000,11 @@ void UI_DisplayMain(void)
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
-                            if (isMainOnly())
+                            if (isMainOnly()
+#ifdef ENABLE_APRS_MSG
+                                && !APP_AprsActive()
+#endif
+                            )
                             {
                                 sprintf(String, "%3u.%05u", frequency / 100000, frequency % 100000);
                                 if(frequency < _1GHz_in_KHz) {
@@ -1386,6 +1397,12 @@ void UI_DisplayMain(void)
     UI_MAIN_PrintAGC(false);
 #endif
 
+#ifdef ENABLE_APRS_MSG
+    if (APP_AprsActive()) {
+        APP_AprsDrawBottom();   /* pages 4-6 */
+        center_line = CENTER_LINE_IN_USE;
+    }
+#endif
     if (center_line == CENTER_LINE_NONE)
     {   // we're free to use the middle line
 
@@ -1498,7 +1515,11 @@ void UI_DisplayMain(void)
     //if(gEeprom.MENU_LOCK == false)
     //{
     //#endif
-    if (isMainOnly() && !gDTMF_InputMode)
+    if (isMainOnly() && !gDTMF_InputMode
+#ifdef ENABLE_APRS_MSG
+        && !APP_AprsActive()
+#endif
+    )
     {
         sprintf(String, "VFO %s", activeTxVFO ? "B" : "A");
         UI_PrintStringSmallBold(String, 92, 0, 6);

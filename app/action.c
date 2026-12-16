@@ -293,6 +293,8 @@ void ACTION_SwitchDemodul(void)
 #ifdef ENABLE_APRS_MSG
         if (gTxVfo->Modulation == MODULATION_APRS)
             APP_RequestAprsMsg(prev);
+        else if (prev == MODULATION_APRS)
+            APP_AprsExit();   /* restores mode before APRS */
 #endif
     }
 }

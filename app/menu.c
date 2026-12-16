@@ -269,6 +269,27 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             //*pMin = 0;
             *pMax = ARRAY_SIZE(gModulationStr) - 1;
             break;
+#ifdef ENABLE_APRS_MSG
+        case MENU_AP_PATH:
+            *pMax = 3;
+            break;
+        case MENU_AP_LVL:
+            *pMin = 10;
+            *pMax = 126;
+            break;
+        case MENU_AP_TWST:
+            *pMax = 12;
+            break;
+        case MENU_AP_NUM:
+            *pMin = 1;
+            *pMax = 99;
+            break;
+        case MENU_AP_OWN:
+        case MENU_AP_DST:
+        case MENU_AP_MSG:
+            *pMax = 0;
+            break;
+#endif
 
 #ifndef ENABLE_FEAT_F4HWN
         case MENU_SCR:
@@ -801,10 +822,30 @@ void MENU_AcceptSetting(void)
                 gRequestDisplayScreen = DISPLAY_MAIN;
                 return;   /* transient: do not save to channel */
             }
+            if (APP_AprsActive())
+                APP_AprsExit();
 #endif
             gTxVfo->Modulation     = gSubMenuSelection;
             gRequestSaveChannel = 1;
             return;
+#ifdef ENABLE_APRS_MSG
+        case MENU_AP_OWN:
+        case MENU_AP_DST:
+        case MENU_AP_PATH:
+        case MENU_AP_LVL:
+        case MENU_AP_TWST:
+        case MENU_AP_NUM:
+        case MENU_AP_MSG: {
+            uint8_t id = (uint8_t)(UI_MENU_GetCurrentMenuId() - MENU_AP_OWN);
+            if (id >= AM_CFG_PATH && id <= AM_CFG_NUM)
+                APP_AprsCfgSet(id, gSubMenuSelection);
+            else {
+                APP_AprsCfgEdit(id);
+                gRequestDisplayScreen = DISPLAY_MAIN;
+            }
+            return;
+        }
+#endif
 
         #ifndef ENABLE_FEAT_F4HWN
             #ifdef ENABLE_AM_FIX
@@ -1278,6 +1319,18 @@ void MENU_ShowCurrentSetting(void)
         case MENU_AM:
             gSubMenuSelection = gTxVfo->Modulation;
             break;
+#ifdef ENABLE_APRS_MSG
+        case MENU_AP_OWN:
+        case MENU_AP_DST:
+        case MENU_AP_PATH:
+        case MENU_AP_LVL:
+        case MENU_AP_TWST:
+        case MENU_AP_NUM:
+        case MENU_AP_MSG:
+            gSubMenuSelection = APP_AprsCfgGet(
+                (uint8_t)(UI_MENU_GetCurrentMenuId() - MENU_AP_OWN));
+            break;
+#endif
 
 #ifndef ENABLE_FEAT_F4HWN
     #ifdef ENABLE_AM_FIX

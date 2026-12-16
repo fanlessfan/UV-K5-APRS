@@ -106,6 +106,15 @@ enum
 #ifdef ENABLE_AM_FIX
     MENU_AM_FIX,
 #endif
+#ifdef ENABLE_APRS_MSG
+    MENU_AP_OWN,
+    MENU_AP_DST,
+    MENU_AP_PATH,
+    MENU_AP_LVL,
+    MENU_AP_TWST,
+    MENU_AP_NUM,
+    MENU_AP_MSG,
+#endif
 #ifndef ENABLE_FEAT_F4HWN
     #ifdef ENABLE_NOAA
         MENU_NOAA_S,

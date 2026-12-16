@@ -37,6 +37,9 @@
 #include "helper.h"
 #include "inputbox.h"
 #include "menu.h"
+#ifdef ENABLE_APRS_MSG
+    #include "../app/aprsmsg.h"
+#endif
 #include "ui.h"
 
 
@@ -58,6 +61,15 @@ const t_menu_item MenuList[] =
     {"BusyCL",      MENU_BCL           }, // was "BCL"
     {"Compnd",      MENU_COMPAND       },
     {"Mode",        MENU_AM            }, // was "AM"
+#ifdef ENABLE_APRS_MSG
+    {"ApOwn",       MENU_AP_OWN        },
+    {"ApDst",       MENU_AP_DST        },
+    {"ApPath",      MENU_AP_PATH       },
+    {"ApLvl",       MENU_AP_LVL        },
+    {"ApTwst",      MENU_AP_TWST       },
+    {"ApNum",       MENU_AP_NUM        },
+    {"ApMsg",       MENU_AP_MSG        },
+#endif
 #ifdef ENABLE_FEAT_F4HWN
     {"TXLock",      MENU_TX_LOCK       }, 
 #endif
@@ -758,6 +770,24 @@ void UI_DisplayMenu(void)
         case MENU_AM:
             strcpy(String, gModulationStr[gSubMenuSelection]);
             break;
+#ifdef ENABLE_APRS_MSG
+        case MENU_AP_OWN:
+        case MENU_AP_DST:
+        case MENU_AP_MSG:
+            APP_AprsCfgText((uint8_t)(UI_MENU_GetCurrentMenuId() - MENU_AP_OWN),
+                            String);
+            break;
+        case MENU_AP_PATH:
+            strcpy(String, APP_AprsPathName((uint8_t)gSubMenuSelection));
+            break;
+        case MENU_AP_LVL:
+        case MENU_AP_NUM:
+            sprintf(String, "%d", (int)gSubMenuSelection);
+            break;
+        case MENU_AP_TWST:
+            sprintf(String, "%d", (int)gSubMenuSelection - 4);
+            break;
+#endif
 
         case MENU_AUTOLK:
             if (gSubMenuSelection == 0)

@@ -108,6 +108,12 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
         gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
         return;
     }
+#ifdef ENABLE_APRS_MSG
+    if (APP_AprsActive() && Key != KEY_2 && Key != KEY_6) {
+        gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+        return;   /* no scan/spectrum/VOX/etc under APRS */
+    }
+#endif
     
     gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
 
@@ -619,8 +625,12 @@ static void MAIN_Key_EXIT(bool bKeyPressed, bool bKeyHeld)
 #endif
         {
             if (gScanStateDir == SCAN_OFF) {
-                if (gInputBoxIndex == 0)
+                if (gInputBoxIndex == 0) {
+#ifdef ENABLE_APRS_MSG
+                    APP_AprsExit();   /* EXIT leaves APRS mode */
+#endif
                     return;
+                }
                 gInputBox[--gInputBoxIndex] = 10;
 
                 gKeyInputCountdown = key_input_timeout_500ms;
@@ -740,6 +750,10 @@ static void MAIN_Key_MENU(bool bKeyPressed, bool bKeyHeld)
 
 static void MAIN_Key_STAR(bool bKeyPressed, bool bKeyHeld)
 {
+#ifdef ENABLE_APRS_MSG
+    if (APP_AprsActive())
+        return;   /* no DTMF input / scan in APRS mode */
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
     if(gEeprom.MENU_LOCK == true) {

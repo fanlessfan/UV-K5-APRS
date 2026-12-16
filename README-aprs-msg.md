@@ -1,8 +1,8 @@
 # APRS MSG for UV-K5 V1
 
 Directed APRS messenger in resident firmware: a port of the UV-K1
-APRS CFG + APRS MSG overlay apps (fanlessfan/uv-k1-aprs-msg) merged
-into one modal screen, because the K5 V1 has no overlay app system.
+APRS CFG + APRS MSG overlay apps (fanlessfan/uv-k1-aprs-msg),
+integrated as a radio Mode like FM/AM/USB.
 
 **Status: TX and RX proven on air (Fei confirmed 2026-12-16).**
 While the screen is open the radio replicates the stock receive
@@ -10,39 +10,40 @@ state (FUNCTION_RECEIVE, AF FM, speaker amp on with REG_48 gains
 zeroed for silence); diag v3 never had AF FM + amp on together,
 which is why variant 3 was silent. Flash trade: audio/mic bar
 compiled out (`ENABLE_AUDIO_BAR=0`, ~380 B) to fund the fix.
-Diag build `dist/f4hwn-aprsmsg-diag.packed.bin` (VOX + RSSI bar
-off in that build only) shows RX counters on the main screen;
-green LED lights on sync without debounce. **Key `*` cycles RX
-variants 0-5** (counters reset each press): 0 = reference FFSK
-1200/1800, 1 = FFSK 1200/2400, 2 = FSK 1.2K, 3 = reference +
-REG_48 AF gain max (AFSK audible, AF-alive proof), 4 = reference
-+ DTMF decoder off, 5 = reference + 4-byte sync. No variant can
-transmit. Lines: `D<variant> sNN aNN wNN` / `oNN fNN r-108` /
-`iXXXX pNN cNN bXXXX` (alternates `AXXXX`) = FSK syncs, FIFO
-almost-fulls, FIFO words drained, frames decoded, FCS failures,
-RSSI dBm, REG_02 raw OR-latch hex, poll count mod 100 (loop
-alive), carrier polls (RSSI > -100 dBm) mod 100, REG_0B sync
-bits / REG_6F AF amplitude max.
+Flash trades for the integrated UI: audio/mic bar and RSSI bar
+compiled out (`ENABLE_AUDIO_BAR=0`, `ENABLE_RSSI_BAR=0`).
 
 ## Open / close
 
-- **Menu -> Mode -> APRS** opens APRS MSG (FM/AM/USB/APRS). The
-  demodulator-cycle side-key action also reaches APRS after USB.
-  APRS mode is transient: it is never written to channel EEPROM
-  (save maps it to FM, load maps it to FM), so CHIRP data is
-  untouched and a power cycle returns to the previous mode.
-  F+0 no longer opens APRS MSG.
-- **EXIT** returns to the previous mode and normal voice operation.
-- While open, the radio listens on the **TX VFO frequency and power**
-  and nothing else runs (no dual watch, no scan). Set a simplex FM
-  channel with no CTCSS/DCS and no offset first — e.g. 144.390 MHz,
-  or your direct-test frequency with the TH-D75.
+- **Menu -> Mode -> APRS** enters APRS mode (FM/AM/USB/APRS); the
+  demodulator-cycle side-key action also reaches APRS after USB, and
+  a side key assigned to APRS MSG enters it directly. APRS mode is
+  transient: never written to channel EEPROM (save/load map it to
+  FM), so CHIRP data is untouched and a power cycle returns to the
+  previous mode. F+0 does not open APRS.
+- The **main screen stays**: top = TX VFO frequency/icons as in FM,
+  mode indicator reads **APRS**, bottom three lines show
+  `Own>Dest path`, inbox (or message text), and status
+  (`PTT` ready / `wait ackNN try n/4` / `ACK NN` / `no ack`).
+  RX runs as a background task; it keeps listening while MENU is
+  open (TX defers until back on the main screen).
+- **EXIT** on the main screen, or Mode -> FM/AM/USB, leaves APRS and
+  restores the previous mode/RF state. Dual watch, scan, VOX and
+  power save are inhibited in APRS mode; frequency/channel keys and
+  F+2 (A/B) / F+6 (power) still work and re-arm RX.
+- Listens/sends on the **TX VFO frequency and power**, forced
+  FM/wide/no CTCSS-DCS/compander-off while in APRS mode (restored on
+  exit). Use a simplex channel, e.g. 144.390 MHz or your direct-test
+  frequency with the TH-D75.
 
 ## Use
 
-Rows: Own, Dest, Path, Level, Twist, Msg #, Message, SEND.
-UP/DOWN move, MENU edits (value rows step forward), PTT sends from
-anywhere, key 6 shows the inbox (last message received, RAM only).
+Config is in the main **MENU**, right after Mode: **ApOwn, ApDst,
+ApPath, ApLvl, ApTwst, ApNum, ApMsg**. Value items work like any
+menu setting (MENU, UP/DOWN, MENU). Text items (ApOwn/ApDst/ApMsg):
+MENU, MENU opens the multi-tap editor; MENU saves, EXIT cancels.
+PTT on the main screen sends. Inbox is the last message received,
+shown on the bottom line, RAM only.
 
 - Own/Dest edit as one `CALL-SSID` line (key 1 types `-`; no dash or
   `-0` is SSID 0; SSID 0-15). Invalid input keeps the editor open and
@@ -55,7 +56,7 @@ anywhere, key 6 shows the inbox (last message received, RAM only).
 - Defaults: path DIRECT, message `HELLO`, own SSID 7, dest SSID 0.
   Nothing transmits until Own, Dest and Message are all set.
 
-Sending: PTT or SEND transmits once and waits for `ackNN`/`rejNN`
+Sending: PTT transmits once and waits for `ackNN`/`rejNN`
 from Dest. No ack in 30 s retries the same frame/number, at most
 **four transmissions total**, then `no ack`. PTT while waiting resends
 now (within the cap). A numbered message addressed to you is shown
@@ -93,18 +94,18 @@ Build: `make` (APRS MSG on by default; `ENABLE_APRS_MSG=0` returns
 to the exact stock size). Packed bin needs `crcmod`
 (`pip install crcmod`) or any fw-pack equivalent.
 
-Sizes (default build): flash text 61276 + data 20 = 61296 of 61440
-(144 free); RAM data+bss 3520 of 16384. Diag build:
-`make ENABLE_APRS_MSG_DIAG=1 ENABLE_VOX=0` (clean first). Stock without APRS MSG:
-53824 + 20. APRS MSG itself is ~7.3 KB of flash.
+Sizes (default build): flash text 61420 + data 20 = 61440 of 61440
+(0 free); RAM data+bss 3544 of 16384. Stock without APRS MSG:
+53824 + 20.
 
 ## Test plan vs TH-D75
 
 1. Both radios simplex, same frequency, no tones, low power, close.
    D75: APRS on that frequency, My Callsign = Dest exactly
    (callsign + SSID), auto-reply optional.
-2. K5: set Own/Dest/Message, Menu -> Mode -> APRS, PTT. Expect red LED ~1 s, D75
-   shows the message, K5 shows `ACK NN` and stops retrying.
+2. K5: set ApOwn/ApDst/ApMsg in MENU, Menu -> Mode -> APRS (main
+   screen, APRS indicator, bottom info), PTT. Expect red LED ~1 s,
+   D75 shows the message, K5 bottom line shows `ACK NN`.
 3. D75 sends a numbered message to Own: K5 inbox shows it, green
    LED during reception, red auto-ack burst, D75 stops retrying.
 4. D75 off: K5 retries at 30 s intervals, four transmissions max,
@@ -113,8 +114,8 @@ Sizes (default build): flash text 61276 + data 20 = 61296 of 61440
 
 ## Limitations
 
-- Modal: no voice/dual-watch while APRS MSG is open.
-- Inbox is one message, RAM only, empty at each entry.
+- No voice/dual-watch/scan/VOX/power-save while in APRS mode.
+- Inbox is one message, RAM only.
 - Message text max 54 chars (K1: 67; EEPROM holes are the cap).
 - Replies with non-2-digit message numbers display but are not
   auto-acked (same as K1).

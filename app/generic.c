@@ -25,6 +25,9 @@
 #endif
 
 #include "app/generic.h"
+#ifdef ENABLE_APRS_MSG
+    #include "app/aprsmsg.h"
+#endif
 #include "app/menu.h"
 #include "app/scanner.h"
 #include "audio.h"
@@ -98,6 +101,12 @@ void GENERIC_Key_F(bool bKeyPressed, bool bKeyHeld)
 
 void GENERIC_Key_PTT(bool bKeyPressed)
 {
+#ifdef ENABLE_APRS_MSG
+    if (bKeyPressed && APP_AprsPtt())
+        return;   /* APRS mode: PTT sends the message, not voice */
+    if (!bKeyPressed && APP_AprsActive())
+        return;
+#endif
     gInputBoxIndex = 0;
 
     if (!bKeyPressed || SerialConfigInProgress())
