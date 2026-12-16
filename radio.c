@@ -43,10 +43,13 @@ VFO_Info_t    *gCurrentVfo;
 DCS_CodeType_t gCurrentCodeType;
 VfoState_t     VfoState[2];
 
-const char gModulationStr[MODULATION_UKNOWN][4] = {
+const char gModulationStr[MODULATION_UKNOWN][5] = {
     [MODULATION_FM]="FM",
     [MODULATION_AM]="AM",
     [MODULATION_USB]="USB",
+#ifdef ENABLE_APRS_MSG
+    [MODULATION_APRS]="APRS",
+#endif
 
 #ifdef ENABLE_BYP_RAW_DEMODULATORS
     [MODULATION_BYP]="BYP",
@@ -261,7 +264,11 @@ void RADIO_ConfigureChannel(const unsigned int VFO, const unsigned int configure
             tmp = 0;
         pVfo->TX_OFFSET_FREQUENCY_DIRECTION = tmp;
         tmp = data[3] >> 4;
-        if (tmp >= MODULATION_UKNOWN)
+        if (tmp >= MODULATION_UKNOWN
+#ifdef ENABLE_APRS_MSG
+            || tmp == MODULATION_APRS
+#endif
+           )
             tmp = MODULATION_FM;
         pVfo->Modulation = tmp;
 

@@ -59,6 +59,9 @@ typedef enum {
     MODULATION_FM,
     MODULATION_AM,
     MODULATION_USB,
+#ifdef ENABLE_APRS_MSG
+    MODULATION_APRS,   /* transient: opens APRS MSG, never stored */
+#endif
 
 #ifdef ENABLE_BYP_RAW_DEMODULATORS
     MODULATION_BYP,
@@ -68,7 +71,7 @@ typedef enum {
     MODULATION_UKNOWN
 } ModulationMode_t;
 
-extern const char gModulationStr[MODULATION_UKNOWN][4];
+extern const char gModulationStr[MODULATION_UKNOWN][5];
 
 typedef struct
 {

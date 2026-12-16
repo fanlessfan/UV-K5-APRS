@@ -283,10 +283,18 @@ void ACTION_SwitchDemodul(void)
 {
     gRequestSaveChannel = 1;
 
-    gTxVfo->Modulation++;
-
-    if(gTxVfo->Modulation == MODULATION_UKNOWN)
-        gTxVfo->Modulation = MODULATION_FM;
+    {
+#ifdef ENABLE_APRS_MSG
+        unsigned prev = gTxVfo->Modulation;
+#endif
+        gTxVfo->Modulation++;
+        if(gTxVfo->Modulation == MODULATION_UKNOWN)
+            gTxVfo->Modulation = MODULATION_FM;
+#ifdef ENABLE_APRS_MSG
+        if (gTxVfo->Modulation == MODULATION_APRS)
+            APP_RequestAprsMsg(prev);
+#endif
+    }
 }
 
 

@@ -1337,6 +1337,22 @@ static void am_main_key(am_state_t *s, KEY_Code_t key, uint32_t now)
     s->dirty = true;
 }
 
+static bool am_pending;
+static ModulationMode_t am_prevMod = MODULATION_FM;
+void APP_RequestAprsMsg(unsigned prevModulation)
+{
+    am_prevMod = (prevModulation < MODULATION_UKNOWN &&
+                  prevModulation != MODULATION_APRS)
+                 ? (ModulationMode_t)prevModulation : MODULATION_FM;
+    am_pending = true;
+}
+bool APP_AprsMsgPending(void)
+{
+    bool p = am_pending;
+    am_pending = false;
+    return p;
+}
+
 void APP_RunAprsMsg(void)
 {
     static am_state_t s;
@@ -1360,7 +1376,8 @@ void APP_RunAprsMsg(void)
     gRxVfo = gTxVfo;
     gCurrentVfo = gTxVfo;
     gRxVfoIsActive = true;
-    const ModulationMode_t snapMod = gRxVfo->Modulation;
+    const ModulationMode_t snapMod = gRxVfo->Modulation == MODULATION_APRS
+        ? am_prevMod : gRxVfo->Modulation;
     const uint8_t snapRxCode = gRxVfo->freq_config_RX.CodeType;
     const uint8_t snapTxCode = gRxVfo->freq_config_TX.CodeType;
     const uint8_t snapComp = gRxVfo->Compander;

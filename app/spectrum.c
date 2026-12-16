@@ -753,7 +753,11 @@ static void UpdateFreqChangeStep(bool inc)
 
 static void ToggleModulation()
 {
+#ifdef ENABLE_APRS_MSG
+    if (settings.modulationType < MODULATION_APRS - 1)
+#else
     if (settings.modulationType < MODULATION_UKNOWN - 1)
+#endif
     {
         settings.modulationType++;
     }

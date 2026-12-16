@@ -3,7 +3,12 @@
  * merged into one resident screen. Apache License 2.0. */
 #ifndef APP_APRSMSG_H
 #define APP_APRSMSG_H
+#include <stdbool.h>
 
 void APP_RunAprsMsg(void);
+/* Mode menu / demod cycle selected APRS: remember previous mode,
+ * open screen from main loop. APRS mode is transient, never stored. */
+void APP_RequestAprsMsg(unsigned prevModulation);
+bool APP_AprsMsgPending(void);
 
 #endif

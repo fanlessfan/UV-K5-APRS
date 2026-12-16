@@ -36,6 +36,9 @@
 #include "app/generic.h"
 #include "app/main.h"
 #include "app/menu.h"
+#ifdef ENABLE_APRS_MSG
+    #include "app/aprsmsg.h"
+#endif
 #include "app/scanner.h"
 #ifdef ENABLE_UART
     #include "app/uart.h"
@@ -2146,6 +2149,15 @@ Skip:
         gFlagRefreshSetting = true;
         gFlagAcceptSetting  = false;
     }
+
+#ifdef ENABLE_APRS_MSG
+    if (APP_AprsMsgPending()) {
+        APP_RunAprsMsg();
+        gRequestDisplayScreen = DISPLAY_MAIN;
+        gUpdateDisplay = true;
+        gUpdateStatus  = true;
+    }
+#endif
 
     if (gRequestSaveSettings) {
         if (!bKeyHeld)

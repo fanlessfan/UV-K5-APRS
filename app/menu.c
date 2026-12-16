@@ -23,6 +23,9 @@
 #include "app/generic.h"
 #include "app/menu.h"
 #include "app/scanner.h"
+#ifdef ENABLE_APRS_MSG
+    #include "app/aprsmsg.h"
+#endif
 #include "audio.h"
 #include "board.h"
 #include "bsp/dp32g030/gpio.h"
@@ -791,6 +794,14 @@ void MENU_AcceptSetting(void)
             break;
 
         case MENU_AM:
+#ifdef ENABLE_APRS_MSG
+            if (gSubMenuSelection == MODULATION_APRS) {
+                APP_RequestAprsMsg(gTxVfo->Modulation);
+                gTxVfo->Modulation = MODULATION_APRS;
+                gRequestDisplayScreen = DISPLAY_MAIN;
+                return;   /* transient: do not save to channel */
+            }
+#endif
             gTxVfo->Modulation     = gSubMenuSelection;
             gRequestSaveChannel = 1;
             return;

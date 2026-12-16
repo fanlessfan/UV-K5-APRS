@@ -4,7 +4,7 @@ Directed APRS messenger in resident firmware: a port of the UV-K1
 APRS CFG + APRS MSG overlay apps (fanlessfan/uv-k1-aprs-msg) merged
 into one modal screen, because the K5 V1 has no overlay app system.
 
-**Status: TX proven on air (TH-D75 decodes); RX under debug.**
+**Status: TX and RX proven on air (Fei confirmed 2026-12-16).**
 While the screen is open the radio replicates the stock receive
 state (FUNCTION_RECEIVE, AF FM, speaker amp on with REG_48 gains
 zeroed for silence); diag v3 never had AF FM + amp on together,
@@ -26,10 +26,13 @@ bits / REG_6F AF amplitude max.
 
 ## Open / close
 
-- **F+0** opens APRS MSG (in builds without FM broadcast radio), or
-  assign **APRS MSG** to a side key / MENU long-press in the
-  F1SHRT/F1LONG/F2SHRT/F2LONG/MLONG menu items.
-- **EXIT** returns to normal voice operation.
+- **Menu -> Mode -> APRS** opens APRS MSG (FM/AM/USB/APRS). The
+  demodulator-cycle side-key action also reaches APRS after USB.
+  APRS mode is transient: it is never written to channel EEPROM
+  (save maps it to FM, load maps it to FM), so CHIRP data is
+  untouched and a power cycle returns to the previous mode.
+  F+0 no longer opens APRS MSG.
+- **EXIT** returns to the previous mode and normal voice operation.
 - While open, the radio listens on the **TX VFO frequency and power**
   and nothing else runs (no dual watch, no scan). Set a simplex FM
   channel with no CTCSS/DCS and no offset first — e.g. 144.390 MHz,
@@ -90,8 +93,8 @@ Build: `make` (APRS MSG on by default; `ENABLE_APRS_MSG=0` returns
 to the exact stock size). Packed bin needs `crcmod`
 (`pip install crcmod`) or any fw-pack equivalent.
 
-Sizes (default build): flash text 61388 + data 20 = 61408 of 61440
-(32 free); RAM data+bss 3524 of 16384. Diag build:
+Sizes (default build): flash text 61276 + data 20 = 61296 of 61440
+(144 free); RAM data+bss 3520 of 16384. Diag build:
 `make ENABLE_APRS_MSG_DIAG=1 ENABLE_VOX=0` (clean first). Stock without APRS MSG:
 53824 + 20. APRS MSG itself is ~7.3 KB of flash.
 
@@ -100,7 +103,7 @@ Sizes (default build): flash text 61388 + data 20 = 61408 of 61440
 1. Both radios simplex, same frequency, no tones, low power, close.
    D75: APRS on that frequency, My Callsign = Dest exactly
    (callsign + SSID), auto-reply optional.
-2. K5: set Own/Dest/Message, F+0, PTT. Expect red LED ~1 s, D75
+2. K5: set Own/Dest/Message, Menu -> Mode -> APRS, PTT. Expect red LED ~1 s, D75
    shows the message, K5 shows `ACK NN` and stops retrying.
 3. D75 sends a numbered message to Own: K5 inbox shows it, green
    LED during reception, red auto-ack burst, D75 stops retrying.
