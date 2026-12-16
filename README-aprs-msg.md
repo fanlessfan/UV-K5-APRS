@@ -94,11 +94,12 @@ Build: `make` (APRS MSG on by default; `ENABLE_APRS_MSG=0` returns
 to the exact stock size). Packed bin needs `crcmod`
 (`pip install crcmod`) or any fw-pack equivalent.
 
-Sizes (default build): flash text 61312 + data 20 = 61332 of 61439
-(web-flasher limit; 107 free); RAM data+bss 3544 of 16384. Stock
+Sizes (default build): flash text 61328 + data 20 = 61348 of 61439
+(web-flasher limit; 91 free); RAM data+bss 3544 of 16384. Stock
 without APRS MSG: 53824 + 20. Flash trades for APRS integration:
-audio/mic bar, RSSI bar, 1750 Hz tone burst (`ENABLE_TX1750=0`) and
-display invert (`ENABLE_FEAT_F4HWN_INV=0`) compiled out.
+audio/mic bar, RSSI bar, 1750 Hz tone burst (`ENABLE_TX1750=0`),
+display invert (`ENABLE_FEAT_F4HWN_INV=0`) and flashlight
+(`ENABLE_FLASHLIGHT=0`) compiled out.
 
 ## Test plan vs TH-D75
 

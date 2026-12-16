@@ -371,6 +371,14 @@ static uint8_t am_msg_hash(const am_rx_t *r)
     return h;
 }
 
+/* Beep trigger: new message only. Empty inbox (initial state,
+ * inboxFromLen 0) is always new, whatever the hash. */
+static bool am_beep_is_new(uint8_t hash, uint8_t inboxHash,
+                           uint8_t inboxFromLen)
+{
+    return !inboxFromLen || hash != inboxHash;
+}
+
 static bool am_addressee_is_us(const am_profile_t *p, const uint8_t *a)
 {
     uint8_t n = 0;
@@ -1096,19 +1104,28 @@ static void am_start_send(am_state_t *s)
 /* Beep once for a new message, K1 v1.1 style (880 Hz, 150 ms).
  * AUDIO_PlayBeep cannot be used: it returns while FUNCTION_RECEIVE
  * (APRS forces receive) and leaves REG_71/REG_30 in TX-tone state.
- * PlayTone + TurnsOffTones_TurnsOnRX is the stock beep teardown;
- * am_rx_arm then restores AF FM, REG_48 gains zero and the FSK
- * engine exactly as proven. REG_48 gains are raised for the beep
- * only (arm zeroes them for silence). No TX: PA never enabled,
- * EnterTxMute throughout except the tone-to-speaker path stock
- * beeps use. */
+ * So replicate its register sequence exactly (audio.c): amp off,
+ * PlayTone, amp on, 60 ms settle muted, ExitTxMute for the tone,
+ * EnterTxMute, amp off, TurnsOffTones_TurnsOnRX; am_rx_arm then
+ * restores AF FM, REG_48 gains zero and the FSK engine exactly as
+ * proven. The amp-on step is essential: decode completes ~300 ms
+ * after carrier end, by which time tail-tone elimination has
+ * turned the speaker amp off (app.c END_OF_RX_MODE_TTE) -- the
+ * first version never re-enabled it and beeped silently. REG_48
+ * gains are raised for the beep only (arm zeroes them). No TX:
+ * PA never enabled. */
 static void am_beep(void)
 {
     BK4819_WriteRegister(BK4819_REG_48, (11u << 12) | (58u << 4) | 8u);
+    AUDIO_AudioPathOff();
     BK4819_PlayTone(880, true);
+    SYSTEM_DelayMs(2);
+    AUDIO_AudioPathOn();
+    SYSTEM_DelayMs(60);
     BK4819_ExitTxMute();
     SYSTEM_DelayMs(150);
     BK4819_EnterTxMute();
+    AUDIO_AudioPathOff();
     BK4819_TurnsOffTones_TurnsOnRX();
     am_rx_arm();
 }
@@ -1126,7 +1143,7 @@ static void am_on_rx(am_state_t *s, const am_rx_t *r)
     }
     if (r->kind != AM_RX_MSG) return;
     uint8_t h = am_msg_hash(r);
-    bool dup = h == s->inboxHash && s->inboxFromLen;
+    bool dup = !am_beep_is_new(h, s->inboxHash, s->inboxFromLen);
     s->inboxHash = h;
     memcpy(s->inbox, r->text, r->textLen);
     s->inboxLen = r->textLen;

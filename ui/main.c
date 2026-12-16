@@ -442,13 +442,17 @@ void DisplayRSSIBar(const bool now)
         DrawSmallAntennaAndBars(pLine, Level);
 #ifdef ENABLE_APRS_MSG
     /* The memset above erases the mode indicator, which shares
-     * this line (smallest font, y17/y49): redraw AP every update,
-     * right of the bars while squelch is open, at x3 idle. */
-    /* Unconditional in APRS mode: with SetGUI on, the main draw puts
-     * the mode text in small font on this same line and the memset
-     * above erases it; skipping the redraw then left AP blank. */
-    if (APP_AprsActive())
-        GUI_DisplaySmallest("AP", g_SquelchLost ? 24 : 3, 17, false, true);
+     * this line: redraw AP every update, right of the bars while
+     * squelch is open. Same font and position as the full main
+     * draw for the current GUI setting (SetGUI on: small font,
+     * line 2, x2 idle; off: smallest, y17, x3 idle), so AP does
+     * not flicker between sizes. */
+    if (APP_AprsActive()) {
+        if (gSetting_set_gui)
+            UI_PrintStringSmallNormal("AP", g_SquelchLost ? 24 : 2, 0, 2);
+        else
+            GUI_DisplaySmallest("AP", g_SquelchLost ? 24 : 3, 17, false, true);
+    }
 #endif
     if (now)
         ST7565_BlitFullScreen();
@@ -1203,7 +1207,15 @@ void UI_DisplayMain(void)
         if (gSetting_set_gui)
         {
             UI_PrintStringSmallNormal(s, LCD_WIDTH + 22, 0, line + 1);
+#ifdef ENABLE_APRS_MSG
+            /* APRS: same AP position as the periodic icon redraw
+             * (x2 idle, x24 right of the bars while squelch open;
+             * LCD_WIDTH+2 wraps into line+2 x2). */
+            UI_PrintStringSmallNormal(t, LCD_WIDTH +
+                ((APP_AprsActive() && g_SquelchLost) ? 24 : 2), 0, line + 1);
+#else
             UI_PrintStringSmallNormal(t, LCD_WIDTH + 2, 0, line + 1);
+#endif
 
             if (isMainOnly() && !gDTMF_InputMode)
             {

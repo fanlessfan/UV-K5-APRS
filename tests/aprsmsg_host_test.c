@@ -172,6 +172,13 @@ int main(void)
         CHECK(am_msg_hash(&a) != am_msg_hash(&b));
         b = a; b.srcSsid = 9;
         CHECK(am_msg_hash(&a) != am_msg_hash(&b));
+
+        /* beep trigger: initial empty inbox always new (even hash
+         * 0), copy not new, different message new */
+        CHECK(am_beep_is_new(am_msg_hash(&a), 0, 0));
+        CHECK(am_beep_is_new(0, 0, 0));
+        CHECK(!am_beep_is_new(am_msg_hash(&a), am_msg_hash(&a), 6));
+        CHECK(am_beep_is_new(am_msg_hash(&b), am_msg_hash(&a), 6));
     }
 
     printf("aprsmsg host tests: %d checks passed\n", checks);
