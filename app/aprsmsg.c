@@ -633,39 +633,37 @@ static bool am_transmit(const am_profile_t *p, const uint8_t *frame, uint8_t n)
 
 static void am_rx_arm(void)
 {
+    /* Replicate the stock receive state APP_StartListening sets up
+     * (app/app.c): RX link/DSP on, AF path FM, speaker amp on.
+     * Diag v3 proved the modal screen never had this: variant 3
+     * turned the amp on but arm forced AF_MUTE, variant 4 set
+     * AF_FM with the amp off, main had AF_FM with the amp off -
+     * no build ever had AF FM + amp on together, and FSK sync
+     * never fired. Silence comes from REG_48 gains at zero, not
+     * from muting AF or the amp. Diag variant 3 raises the gains
+     * so AFSK is audible as AF-alive proof; variant 4 disables
+     * the DTMF decoder. Arm otherwise stays reference-exact: no
+     * RX_TurnOn pulse, no EnterTxMute (REG_50), no REG_51 write -
+     * diag v3 did all three, no reference RX path does, and each
+     * is a demod-gate suspect. RX link restore after TX lives in
+     * am_transmit teardown + entry, not here. No variant may key
+     * TX: diag send/ack/retry are compiled out. */
+    BK4819_SetAF(BK4819_AF_FM);
 #ifdef APRSMSG_DIAG
-    /* Diag variants (key * cycles, counters reset):
-     * 0 reference FFSK 1200/1800
-     * 1 FFSK 1200/2400 (RX mode/BW 100)
-     * 2 FSK 1.2K (RX mode/BW 000)
-     * 3 reference + speaker amp on + REG_48 AF gain max (hear AFSK)
-     * 4 reference + AF FM (speaker amp still off)
-     * 5 reference + 4-byte sync 0xFEFEFEFE, preamble/sync len 0x68
-     * Safety: REG_30=0xC1FE (old variant 4) keys the TX link on
-     * this hardware (carrier, no red LED) and leaked into variant
-     * 5 because nothing restored it. Every arm now forces the RX
-     * link state first; no variant may key TX. */
-    if (am_diag_variant == 3u) {
-        BK4819_WriteRegister(BK4819_REG_48, (11u << 12) | (58u << 4) | 8u);
-        AUDIO_AudioPathOn();
-        gEnableSpeaker = true;
-    } else {
-        BK4819_WriteRegister(BK4819_REG_48, (11u << 12) |
-            (gEeprom.VOLUME_GAIN << 4) | gEeprom.DAC_GAIN);
-        AUDIO_AudioPathOff();
-        gEnableSpeaker = false;
-    }
-    BK4819_RX_TurnOn();   /* restore RX link, unkey any TX state */
-    BK4819_EnterTxMute();
-    BK4819_WriteRegister(BK4819_REG_51, 0);
-    if (am_diag_variant == 4u) {   /* AF FM + DTMF decoder off */
-        BK4819_SetAF(BK4819_AF_FM);
+    if (am_diag_variant == 4u)
         BK4819_DisableDTMF();
-    } else {
-        BK4819_SetAF(BK4819_AF_MUTE);
-        BK4819_EnableDTMF();
-    }
+    else
 #endif
+        BK4819_EnableDTMF();
+#ifdef APRSMSG_DIAG
+    BK4819_WriteRegister(BK4819_REG_48, am_diag_variant == 3u ?
+        (uint16_t)((11u << 12) | (58u << 4) | 8u) : (11u << 12));
+#else
+    BK4819_WriteRegister(BK4819_REG_48, 11u << 12);  /* gains zero */
+#endif
+    AUDIO_AudioPathOn();
+    gEnableSpeaker = true;
+    FUNCTION_Select(FUNCTION_RECEIVE);
     BK4819_WriteRegister(BK4819_REG_70, (1u << 15) | (1u << 7) | 96u);
     BK4819_WriteRegister(BK4819_REG_71, AM_F_SPACE);
     BK4819_WriteRegister(BK4819_REG_72, AM_F_MARK);
@@ -673,8 +671,11 @@ static void am_rx_arm(void)
     {
         uint8_t mode = am_diag_variant == 1u ? 4u :
                        am_diag_variant == 2u ? 0u : 7u;
+        /* bit 13 set, as reference/main: diag v3 dropped it in
+         * every variant, so the exact reference word was never
+         * tested on air. */
         BK4819_WriteRegister(BK4819_REG_58,
-            (uint16_t)((mode << 10) | (3u << 8) |   /* TX mode 000 */
+            (uint16_t)((1u << 13) | (mode << 10) | (3u << 8) |
                        (3u << 6) | (mode == 7u ? 1u : mode) << 1 | 1u));
     }
 #else
@@ -746,7 +747,20 @@ static uint16_t am_rx_drain(am_hdlc_t *h, uint8_t words)
 static uint16_t am_rx_poll(am_hdlc_t *h, bool *busy, bool *capturing,
                            uint32_t *captureStart)
 {
-    uint16_t raw = BK4819_ReadRegister(BK4819_REG_02);
+    /* Stock IRQ protocol, exactly as CheckRadioInterrupts and
+     * both reference APRS firmwares: gate on REG_0C IRQ request,
+     * clear REG_02 first, then read it. Our previous raw REG_02
+     * read never presented even the squelch-lost bit during a
+     * strong D75 carrier (diag iXXXX stayed 0), so the bits are
+     * apparently only presented through this sequence. Bounded
+     * loop: stock is unbounded, a stuck IRQ must not hang UI. */
+    uint16_t raw = 0;
+    for (uint8_t i = 0; i < 4u; i++) {
+        if (!(BK4819_ReadRegister(BK4819_REG_0C) & 1u))
+            break;
+        BK4819_WriteRegister(BK4819_REG_02, 0);
+        raw = (uint16_t)(raw | BK4819_ReadRegister(BK4819_REG_02));
+    }
     uint16_t bits = raw & AM_RX_IRQ_MASK;
 #ifdef APRSMSG_DIAG
     am_diag_polls++;
@@ -761,7 +775,6 @@ static uint16_t am_rx_poll(am_hdlc_t *h, bool *busy, bool *capturing,
     if (bits & (1u << 13)) am_diag_fin++;
 #endif
     if (!bits) { *busy = *capturing; return 0; }
-    BK4819_WriteRegister(BK4819_REG_02, 0);
     *captureStart = am_now_ms();
     if (bits & (1u << 1)) {           /* sync: flag run seen */
         *capturing = true;
@@ -1361,8 +1374,8 @@ void APP_RunAprsMsg(void)
     BK4819_RX_TurnOn();
     RADIO_SetupRegisters(true);
     RADIO_SetModulation(MODULATION_FM);
-    AUDIO_AudioPathOff();
-    gEnableSpeaker = false;
+    /* Full receive state, as APP_StartListening, via am_rx_arm:
+     * FUNCTION_RECEIVE + AF FM + speaker amp on, gains zeroed. */
     am_rx_arm();
 
     KEY_Code_t held = KEY_INVALID;
@@ -1468,7 +1481,8 @@ void APP_RunAprsMsg(void)
     gRxVfo->freq_config_TX.CodeType = snapTxCode;
     gRxVfo->Compander = snapComp;
     gRxVfo->CHANNEL_BANDWIDTH = snapBw;
-    RADIO_SetupRegisters(true);
+    RADIO_SetupRegisters(true);   /* amp off, FUNCTION_FOREGROUND */
+    RADIO_SetModulation(snapMod);
     gUpdateDisplay = true;
     gUpdateStatus = true;
 }

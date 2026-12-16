@@ -5,19 +5,24 @@ APRS CFG + APRS MSG overlay apps (fanlessfan/uv-k1-aprs-msg) merged
 into one modal screen, because the K5 V1 has no overlay app system.
 
 **Status: TX proven on air (TH-D75 decodes); RX under debug.**
-Diag build `dist/f4hwn-aprsmsg-diag.packed.bin` (VOX off in that
-build only) shows RX counters on the main screen; green LED lights
-on sync without debounce. **Key `*` cycles RX variants 0-5**
-(counters reset each press): 0 = reference FFSK 1200/1800,
-1 = FFSK 1200/2400, 2 = FSK 1.2K, 3 = reference + speaker on +
-AF gain max (AFSK should be audible), 4 = reference +
-REG_30=0xC1FE, 5 = reference + 4-byte sync. Lines:
-`D<variant> sNN aNN wNN` / `oNN fNN r-108` /
-`iXXXX pNN cNN 8XXXX` = FSK syncs, FIFO almost-fulls, FIFO words
-drained, frames decoded, FCS failures, RSSI dBm, REG_02 raw
-OR-latch hex, poll count mod 100 (loop alive), carrier polls
-(RSSI > -100 dBm) mod 100, REG_58 readback hex (alternates
-`9XXXX` = REG_59).
+While the screen is open the radio replicates the stock receive
+state (FUNCTION_RECEIVE, AF FM, speaker amp on with REG_48 gains
+zeroed for silence); diag v3 never had AF FM + amp on together,
+which is why variant 3 was silent. Flash trade: audio/mic bar
+compiled out (`ENABLE_AUDIO_BAR=0`, ~380 B) to fund the fix.
+Diag build `dist/f4hwn-aprsmsg-diag.packed.bin` (VOX + RSSI bar
+off in that build only) shows RX counters on the main screen;
+green LED lights on sync without debounce. **Key `*` cycles RX
+variants 0-5** (counters reset each press): 0 = reference FFSK
+1200/1800, 1 = FFSK 1200/2400, 2 = FSK 1.2K, 3 = reference +
+REG_48 AF gain max (AFSK audible, AF-alive proof), 4 = reference
++ DTMF decoder off, 5 = reference + 4-byte sync. No variant can
+transmit. Lines: `D<variant> sNN aNN wNN` / `oNN fNN r-108` /
+`iXXXX pNN cNN bXXXX` (alternates `AXXXX`) = FSK syncs, FIFO
+almost-fulls, FIFO words drained, frames decoded, FCS failures,
+RSSI dBm, REG_02 raw OR-latch hex, poll count mod 100 (loop
+alive), carrier polls (RSSI > -100 dBm) mod 100, REG_0B sync
+bits / REG_6F AF amplitude max.
 
 ## Open / close
 
