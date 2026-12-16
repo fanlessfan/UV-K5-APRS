@@ -421,7 +421,14 @@ void DisplayRSSIBar(const bool now)
     uint8_t *pLine = (gEeprom.RX_VFO == 0)? gFrameBuffer[2] : gFrameBuffer[6];
     if (now)
         memset(pLine, 0, 23);
-    DrawSmallAntennaAndBars(pLine, Level);
+#ifdef ENABLE_APRS_MSG
+    /* APRS receiver is forced open for the FSK demod, so this runs
+     * even idle. Display only: hide the antenna/bars icon until a
+     * carrier lifts RSSI to level 1+, like FM/AM squelch-open.
+     * Demod/receive state untouched. */
+    if (!APP_AprsActive() || Level > 0)
+#endif
+        DrawSmallAntennaAndBars(pLine, Level);
     if (now)
         ST7565_BlitFullScreen();
 #endif
