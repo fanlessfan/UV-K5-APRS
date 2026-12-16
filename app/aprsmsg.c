@@ -187,6 +187,20 @@ static uint8_t am_clamp_num(uint8_t v)
     return (v < 1u || v > 99u) ? 1u : v;
 }
 
+/* APRS-mode persistence, stored in the profile pad byte (checksummed,
+ * no CHIRP-visible field): 0xA0|prevMode (FM/AM/USB) = reboot into
+ * APRS, anything else = do not. Invalid values never stick. */
+static uint8_t am_persist_encode(uint8_t prev)  /* prev: FM/AM/USB */
+{
+    return (uint8_t)(0xA0u | prev);
+}
+static bool am_persist_decode(uint8_t v, uint8_t *prev)
+{
+    if (v < 0xA0u || v > 0xA2u) return false;
+    *prev = (uint8_t)(v & 3u);
+    return true;
+}
+
 static char *am_put2(char *o, uint8_t v)
 {
     if (v > 99u) v = 99u;   /* never render a 3-digit/garbage number */
@@ -461,7 +475,8 @@ static char am_multitap(uint8_t key, uint8_t pos, uint8_t mode)
 /* EEPROM holes (see header): 16 + 16 + 48 = 80 bytes, logical layout
  * [0..1] magic "AM" [2] ver [3] ownLen [4..9] own [10] ownSsid
  * [11] dstLen [12..17] dst [18] dstSsid [19] path [20] level
- * [21] twist+4 [22] num [23] msgLen [24..77] msg [78] pad [79] cksum */
+ * [21] twist+4 [22] num [23] msgLen [24..77] msg [78] persist
+ * (APRS-mode reboot flag, see am_persist_encode) [79] cksum */
 #define AM_EE_A 0x0E30u
 #define AM_EE_B 0x0F20u
 #define AM_EE_C 0x1BD0u
@@ -483,6 +498,8 @@ static void am_ee_write(const uint8_t *buf)
         EEPROM_WriteBuffer((uint16_t)(AM_EE_C + i), buf + 32 + i);
 }
 
+static uint8_t am_persist;   /* profile pad byte, 0 = not persisted */
+
 static void am_load(am_profile_t *p)
 {
     uint8_t b[AM_EE_LEN];
@@ -490,15 +507,17 @@ static void am_load(am_profile_t *p)
     uint8_t ck = 0;
     for (uint8_t i = 0; i < AM_EE_LEN - 1u; i++) ck = (uint8_t)(ck + b[i]);
     am_defaults(p);
+    am_persist = 0;
     if (b[0] != 'A' || b[1] != 'M' || b[2] != 1 || ck != b[AM_EE_LEN - 1u])
         return;
+    am_persist = b[78];
     p->ownLen = b[3];  memcpy(p->own, b + 4, 6);   p->ownSsid = b[10];
     p->dstLen = b[11]; memcpy(p->dst, b + 12, 6);  p->dstSsid = b[18];
     p->path = b[19];   p->level = b[20];
     p->twist = (int8_t)(b[21] - 4);
     p->num = am_clamp_num(b[22]);    p->msgLen = b[23];
     if (p->msgLen <= AM_MSG_MAX) memcpy(p->msg, b + 24, p->msgLen);
-    if (!am_profile_valid(p)) am_defaults(p);
+    if (!am_profile_valid(p)) { am_defaults(p); am_persist = 0; }
 }
 
 static void am_save(const am_profile_t *p)
@@ -512,6 +531,7 @@ static void am_save(const am_profile_t *p)
     b[21] = (uint8_t)(p->twist + 4);
     b[22] = p->num;    b[23] = p->msgLen;
     memcpy(b + 24, p->msg, p->msgLen);
+    b[78] = am_persist;
     uint8_t ck = 0;
     for (uint8_t i = 0; i < AM_EE_LEN - 1u; i++) ck = (uint8_t)(ck + b[i]);
     b[AM_EE_LEN - 1u] = ck;
@@ -1452,6 +1472,18 @@ void APP_RequestAprsMsg(unsigned prevModulation)
         am_prevMod = (ModulationMode_t)prevModulation;
     am_pending = true;
 }
+/* Boot: if APRS mode was persisted, queue entry (main loop runs it
+ * via APP_RunAprsMsg, landing on the APRS main screen listening).
+ * Factory reset wipes the profile holes, so this stays off then. */
+void APP_AprsBootCheck(void)
+{
+    uint8_t prev;
+    am_ensure_loaded();
+    if (am_persist_decode(am_persist, &prev)) {
+        am_prevMod = (ModulationMode_t)prev;
+        am_pending = true;
+    }
+}
 bool APP_AprsMsgPending(void)
 {
     bool p = am_pending || am_pending_edit >= 0;
@@ -1497,6 +1529,9 @@ static void am_enter(void)
     if (gTxVfo->Modulation != MODULATION_APRS)
         am_prevMod = gTxVfo->Modulation;
     am_active = true;
+    /* APRS survives reboot until Mode is changed away in MENU. */
+    am_persist = am_persist_encode((uint8_t)am_prevMod);
+    am_save(&am_s.p);
     g_SquelchLost = false;  /* no stale squelch-open icon on entry;
                              * squelch IRQ sets it on real carrier */
     am_background = true;
@@ -1510,6 +1545,8 @@ void APP_AprsExit(void)
 {
     if (!am_active) return;
     am_active = false;
+    am_persist = 0;   /* Mode changed away: no reboot into APRS */
+    am_save(&am_s.p);
     am_background = false;
     am_rx_stop();
     BK4819_RX_TurnOn();   /* guarantee TX link off */

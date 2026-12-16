@@ -820,7 +820,7 @@ void MENU_AcceptSetting(void)
                 APP_RequestAprsMsg(gTxVfo->Modulation);
                 gTxVfo->Modulation = MODULATION_APRS;
                 gRequestDisplayScreen = DISPLAY_MAIN;
-                return;   /* transient: do not save to channel */
+                return;   /* persisted via profile, not channel */
             }
             if (APP_AprsActive())
                 APP_AprsExit();

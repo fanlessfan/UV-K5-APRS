@@ -10,8 +10,10 @@
  * screen (top = frequency/VFO, mode indicator APRS, bottom = APRS
  * info) and runs RX as a background task in the main loop. Config
  * lives in the main MENU (ApOwn/ApDst/ApPath/ApLvl/ApTwst/ApNum/ApMsg).
- * APRS mode is transient, never stored to channel EEPROM. */
+ * APRS mode persists across reboot (profile pad byte, never stored
+ * to channel EEPROM) until Mode is changed away in MENU. */
 void APP_RequestAprsMsg(unsigned prevModulation);
+void APP_AprsBootCheck(void);       /* queue APRS entry if persisted */
 bool APP_AprsMsgPending(void);
 void APP_RunAprsMsg(void);          /* pending enter / text edit */
 bool APP_AprsActive(void);

@@ -181,6 +181,18 @@ int main(void)
         CHECK(am_beep_is_new(am_msg_hash(&b), am_msg_hash(&a), 6));
     }
 
+    /* APRS-mode persistence pad byte: roundtrip FM/AM/USB, garbage
+     * and cleared values never decode (no stuck APRS after reset) */
+    {
+        uint8_t prev = 99;
+        CHECK(am_persist_decode(am_persist_encode(0), &prev) && prev == 0);
+        CHECK(am_persist_decode(am_persist_encode(1), &prev) && prev == 1);
+        CHECK(am_persist_decode(am_persist_encode(2), &prev) && prev == 2);
+        CHECK(!am_persist_decode(0, &prev));
+        CHECK(!am_persist_decode(0xFF, &prev));
+        CHECK(!am_persist_decode(0xA3, &prev));
+    }
+
     printf("aprsmsg host tests: %d checks passed\n", checks);
     return 0;
 }

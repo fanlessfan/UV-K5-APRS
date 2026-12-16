@@ -60,7 +60,7 @@ typedef enum {
     MODULATION_AM,
     MODULATION_USB,
 #ifdef ENABLE_APRS_MSG
-    MODULATION_APRS,   /* transient: opens APRS MSG, never stored */
+    MODULATION_APRS,   /* APRS mode; persisted in profile, not channel */
 #endif
 
 #ifdef ENABLE_BYP_RAW_DEMODULATORS

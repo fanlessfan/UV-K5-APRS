@@ -11,16 +11,20 @@ zeroed for silence); diag v3 never had AF FM + amp on together,
 which is why variant 3 was silent. Flash trade: audio/mic bar
 compiled out (`ENABLE_AUDIO_BAR=0`, ~380 B) to fund the fix.
 Flash trades for the integrated UI: audio/mic bar and RSSI bar
-compiled out (`ENABLE_AUDIO_BAR=0`, `ENABLE_RSSI_BAR=0`).
+compiled out (`ENABLE_AUDIO_BAR=0`, `ENABLE_RSSI_BAR=0`); copy
+channel to VFO (F+1) compiled out for reboot persistence
+(`ENABLE_COPY_CHAN_TO_VFO=0`).
 
 ## Open / close
 
 - **Menu -> Mode -> APRS** enters APRS mode (FM/AM/USB/APRS); the
   demodulator-cycle side-key action also reaches APRS after USB, and
-  a side key assigned to APRS MSG enters it directly. APRS mode is
-  transient: never written to channel EEPROM (save/load map it to
-  FM), so CHIRP data is untouched and a power cycle returns to the
-  previous mode. F+0 does not open APRS.
+  a side key assigned to APRS MSG enters it directly. APRS mode
+  survives reboot: it is persisted in the profile pad byte (never
+  written to channel EEPROM; save/load map it to FM), so CHIRP data
+  is untouched and a power cycle returns to the APRS main screen,
+  listening, profile intact. Changing Mode to FM/AM/USB in MENU
+  clears the persistence. F+0 does not open APRS.
 - The **main screen stays**: top = TX VFO frequency/icons as in FM,
   mode indicator reads **AP**, bottom three lines show
   `Own>Dest path`, inbox (or message text), and status

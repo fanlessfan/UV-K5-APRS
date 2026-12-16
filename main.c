@@ -41,6 +41,9 @@
 #endif
 
 #include "app/app.h"
+#ifdef ENABLE_APRS_MSG
+    #include "app/aprsmsg.h"
+#endif
 #include "app/dtmf.h"
 #include "bsp/dp32g030/gpio.h"
 #include "bsp/dp32g030/syscon.h"
@@ -120,6 +123,10 @@ void Main(void)
     RADIO_SelectVfos();
 
     RADIO_SetupRegisters(true);
+
+#ifdef ENABLE_APRS_MSG
+    APP_AprsBootCheck();   /* reboot into APRS if it was persisted */
+#endif
 
     for (unsigned int i = 0; i < ARRAY_SIZE(gBatteryVoltages); i++)
         BOARD_ADC_GetBatteryInfo(&gBatteryVoltages[i], &gBatteryCurrent);
