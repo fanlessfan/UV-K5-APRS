@@ -14,7 +14,6 @@
  * to channel EEPROM) until Mode is changed away in MENU. */
 void APP_RequestAprsMsg(unsigned prevModulation);
 void APP_AprsBootCheck(void);       /* queue APRS entry if persisted */
-bool APP_AprsMsgPending(void);
 void APP_RunAprsMsg(void);          /* pending enter / text edit */
 bool APP_AprsActive(void);
 void APP_AprsExit(void);            /* restore previous mode/RF state */

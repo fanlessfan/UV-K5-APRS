@@ -2182,15 +2182,6 @@ Skip:
         gFlagAcceptSetting  = false;
     }
 
-#ifdef ENABLE_APRS_MSG
-    if (APP_AprsMsgPending()) {
-        APP_RunAprsMsg();
-        gRequestDisplayScreen = DISPLAY_MAIN;
-        gUpdateDisplay = true;
-        gUpdateStatus  = true;
-    }
-#endif
-
     if (gRequestSaveSettings) {
         if (!bKeyHeld)
             SETTINGS_SaveSettings();

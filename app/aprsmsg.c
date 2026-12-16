@@ -1481,13 +1481,11 @@ void APP_AprsBootCheck(void)
     am_ensure_loaded();
     if (am_persist_decode(am_persist, &prev)) {
         am_prevMod = (ModulationMode_t)prev;
+        /* Menu/screen read Modulation: mark APRS now so they agree
+         * before entry runs, and am_enter keeps am_prevMod. */
+        gTxVfo->Modulation = MODULATION_APRS;
         am_pending = true;
     }
-}
-bool APP_AprsMsgPending(void)
-{
-    bool p = am_pending || am_pending_edit >= 0;
-    return p;
 }
 bool APP_AprsActive(void) { return am_active; }
 void APP_AprsIrqBits(uint16_t raw) { am_irq_latch |= raw; }
@@ -1632,6 +1630,13 @@ static void am_step(bool txDefer)
 
 void APP_AprsTask(void)
 {
+    /* Consume pending entry/edit in the 10 ms task, not only on a
+     * keypress: boot-persisted APRS has no key to trigger it. */
+    if (am_pending) {
+        APP_RunAprsMsg();
+        gRequestDisplayScreen = DISPLAY_MAIN;
+        am_redraw();
+    }
     if (!am_active) return;
     /* RX keeps running in MENU; TX (send/ack/retry) defers until
      * back on the main screen so it never keys under the menu. */
