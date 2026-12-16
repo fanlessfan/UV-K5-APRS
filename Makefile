@@ -4,12 +4,12 @@
 # 1 = enable
 
 # ---- STOCK QUANSHENG FEATURES ----
-ENABLE_FMRADIO                  ?= 0
+ENABLE_FMRADIO                  ?= 1
 ENABLE_UART                     ?= 1
 ENABLE_AIRCOPY                  ?= 0
 ENABLE_NOAA                     ?= 0
 ENABLE_VOICE                    ?= 0
-ENABLE_VOX                      ?= 1
+ENABLE_VOX                      ?= 0
 ENABLE_ALARM                    ?= 0
 ENABLE_TX1750                   ?= 0  # traded for APRS integrated UI flash margin (1750 Hz EU repeater tone)
 ENABLE_PWRON_PASSWORD           ?= 0
@@ -21,7 +21,7 @@ ENABLE_APRS_MSG_DIAG            ?= 0
 # ---- CUSTOM MODS ----
 ENABLE_SPECTRUM                 ?= 0
 ENABLE_BIG_FREQ                 ?= 1
-ENABLE_SMALL_BOLD               ?= 1
+ENABLE_SMALL_BOLD               ?= 0
 ENABLE_CUSTOM_MENU_LAYOUT       ?= 1
 ENABLE_KEEP_MEM_NAME            ?= 1
 ENABLE_WIDE_RX                  ?= 1
@@ -32,7 +32,7 @@ ENABLE_BOOT_BEEPS               ?= 0
 ENABLE_SHOW_CHARGE_LEVEL        ?= 0
 ENABLE_REVERSE_BAT_SYMBOL       ?= 0
 ENABLE_NO_CODE_SCAN_TIMEOUT     ?= 1
-ENABLE_AM_FIX                   ?= 1
+ENABLE_AM_FIX                   ?= 0
 ENABLE_SQUELCH_MORE_SENSITIVE   ?= 1
 ENABLE_FASTER_CHANNEL_SCAN      ?= 1
 ENABLE_RSSI_BAR                 ?= 0  # traded for APRS integrated UI (audio bar already out)
@@ -41,7 +41,8 @@ ENABLE_COPY_CHAN_TO_VFO         ?= 0  # traded for APRS reboot persistence flash
 ENABLE_REDUCE_LOW_MID_TX_POWER  ?= 0
 ENABLE_BYP_RAW_DEMODULATORS     ?= 0
 ENABLE_BLMIN_TMP_OFF            ?= 0
-ENABLE_SCAN_RANGES              ?= 1
+ENABLE_SCAN_RANGES              ?= 0
+ENABLE_SCANNER                  ?= 0
 
 # ---- CONTRIB MODS ----
 
@@ -54,12 +55,12 @@ ENABLE_EXTRA_UART_CMD           ?= 0
 
 ENABLE_FEAT_F4HWN               ?= 1
 ENABLE_FEAT_F4HWN_GAME          ?= 0
-ENABLE_FEAT_F4HWN_SCREENSHOT    ?= 0
-ENABLE_FEAT_F4HWN_SPECTRUM      ?= 1
+ENABLE_FEAT_F4HWN_SCREENSHOT    ?= 1
+ENABLE_FEAT_F4HWN_SPECTRUM      ?= 0
 ENABLE_FEAT_F4HWN_RX_TX_TIMER   ?= 0  # traded for APRS beep teardown flash margin
 ENABLE_FEAT_F4HWN_CHARGING_C    ?= 0
-ENABLE_FEAT_F4HWN_SLEEP         ?= 1
-ENABLE_FEAT_F4HWN_RESUME_STATE  ?= 1
+ENABLE_FEAT_F4HWN_SLEEP         ?= 0
+ENABLE_FEAT_F4HWN_RESUME_STATE  ?= 0
 ENABLE_FEAT_F4HWN_NARROWER      ?= 1
 ENABLE_FEAT_F4HWN_INV           ?= 0  # traded for APRS integrated UI flash margin (display invert)
 ENABLE_FEAT_F4HWN_CTR           ?= 1
@@ -254,7 +255,7 @@ ifeq ($(ENABLE_FEAT_F4HWN),1)
 	AUTHOR_STRING_2 ?= F4HWN
 	VERSION_STRING_2 ?= v4.3
 
-	EDITION_STRING ?= Custom
+	EDITION_STRING ?= Broadcast
 
 	AUTHOR_STRING ?= $(AUTHOR_STRING_1)+$(AUTHOR_STRING_2)
 	VERSION_STRING ?= $(VERSION_STRING_2)
@@ -427,6 +428,9 @@ ifeq ($(ENABLE_BLMIN_TMP_OFF),1)
 endif
 ifeq ($(ENABLE_SCAN_RANGES),1)
 	CFLAGS  += -DENABLE_SCAN_RANGES
+endif
+ifeq ($(ENABLE_SCANNER),1)
+	CFLAGS  += -DENABLE_SCANNER
 endif
 ifeq ($(ENABLE_DTMF_CALLING),1)
 	CFLAGS  += -DENABLE_DTMF_CALLING

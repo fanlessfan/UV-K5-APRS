@@ -203,6 +203,9 @@ void ACTION_Scan(bool bRestart)
         return;
     }
 #endif
+#ifndef ENABLE_SCANNER
+    return;   /* ham scanner traded for Broadcast FM + screenshot */
+#endif
 
     if (SCANNER_IsScanning()) {
         return;
@@ -250,7 +253,11 @@ void ACTION_Scan(bool bRestart)
         gScheduleScanListen    = false;
     } else {
         #ifdef ENABLE_FEAT_F4HWN_RESUME_STATE
+        #ifdef ENABLE_SCAN_RANGES
         if(gScanRangeStart == 0) // No ScanRange
+        #else
+        if(1)
+        #endif
         {
             gEeprom.CURRENT_STATE = 1;
         }
@@ -381,6 +388,10 @@ void ACTION_Handle(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 #ifdef ENABLE_FMRADIO
 void ACTION_FM(void)
 {
+#ifdef ENABLE_APRS_MSG
+    if (APP_AprsActive())
+        return;   /* broadcast FM must not steal APRS receive state */
+#endif
     if (gCurrentFunction != FUNCTION_TRANSMIT && gCurrentFunction != FUNCTION_MONITOR)
     {
         gInputBoxIndex = 0;

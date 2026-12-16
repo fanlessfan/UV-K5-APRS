@@ -99,14 +99,20 @@ Build: `make` (APRS MSG on by default; `ENABLE_APRS_MSG=0` returns
 to the exact stock size). Packed bin needs `crcmod`
 (`pip install crcmod`) or any fw-pack equivalent.
 
-Sizes (default build): flash text 61240 + data 20 = 61260 of 61439
-(web-flasher limit; 179 free); RAM data+bss 3544 of 16384. Stock
-without APRS MSG: 53824 + 20. Flash trades for APRS integration:
-audio/mic bar, RSSI bar, 1750 Hz tone burst (`ENABLE_TX1750=0`),
-display invert (`ENABLE_FEAT_F4HWN_INV=0`), flashlight
-(`ENABLE_FLASHLIGHT=0`), copy channel to VFO
-(`ENABLE_COPY_CHAN_TO_VFO=0`) and RX/TX timer
-(`ENABLE_FEAT_F4HWN_RX_TX_TIMER=0`, for beep teardown) compiled out.
+Edition: Broadcast configuration -- broadcast FM on
+(`ENABLE_FMRADIO=1`, F+0 in FM/AM mode; blocked in APRS mode),
+spectrum/bandscope off, screenshot on
+(`ENABLE_FEAT_F4HWN_SCREENSHOT=1`, K5Viewer screen mirror over
+UART; UART on for CHIRP/k5prog/viewer).
+
+Sizes (default build): flash text 61052 + data 16 = 61068 of 61439
+(web-flasher limit; 371 free); RAM data+bss 6744 of 16384
+(screenshot frame buffers). Flash trades for APRS + Broadcast FM
++ screenshot: audio/mic bar, RSSI bar, 1750 Hz tone burst,
+display invert, flashlight, copy channel to VFO, RX/TX timer,
+VOX, AM-fix, sleep, resume-state, small-bold font, scan ranges
+and the ham scanner (`ENABLE_SCANNER=0`; broadcast FM auto-scan
+kept) compiled out.
 
 ## Test plan vs TH-D75
 

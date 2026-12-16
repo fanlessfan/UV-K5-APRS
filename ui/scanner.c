@@ -26,6 +26,9 @@
 
 void UI_DisplayScanner(void)
 {
+#ifndef ENABLE_SCANNER
+    return;
+#endif
     char  String[16] = {0};
     char *pPrintStr = String;
     bool bCentered;

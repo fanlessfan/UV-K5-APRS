@@ -267,6 +267,10 @@ static void SCANNER_Key_UP_DOWN(bool bKeyPressed, bool pKeyHeld, int8_t Directio
 
 void SCANNER_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
+#ifndef ENABLE_SCANNER
+    (void)Key; (void)bKeyPressed; (void)bKeyHeld;
+    return;
+#endif
     switch (Key) {
         case KEY_0...KEY_9:
             SCANNER_Key_DIGITS(Key, bKeyPressed, bKeyHeld);
@@ -298,6 +302,10 @@ void SCANNER_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 
 void SCANNER_Start(bool singleFreq)
 {
+#ifndef ENABLE_SCANNER
+    (void)singleFreq;
+    return;
+#endif
     gScanSingleFrequency = singleFreq;
     gMonitor = false;
 
