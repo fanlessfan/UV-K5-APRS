@@ -433,6 +433,14 @@ void DisplayRSSIBar(const bool now)
     if (!APP_AprsActive() || g_SquelchLost)
 #endif
         DrawSmallAntennaAndBars(pLine, Level);
+#ifdef ENABLE_APRS_MSG
+    /* The memset above erases the mode indicator, which shares
+     * this line (smallest font, y17/y49): redraw AP every update,
+     * right of the bars while squelch is open, at x3 idle. */
+    if (APP_AprsActive() && !gSetting_set_gui)
+        GUI_DisplaySmallest("AP", g_SquelchLost ? 24 : 3,
+                            gEeprom.RX_VFO == 0 ? 17 : 49, false, true);
+#endif
     if (now)
         ST7565_BlitFullScreen();
 #endif
@@ -1151,7 +1159,12 @@ void UI_DisplayMain(void)
                 break;
             }
             default:
+#ifdef ENABLE_APRS_MSG
+                /* Main-screen indicator is AP (menu keeps APRS) */
+                t = (mod == MODULATION_APRS) ? "AP" : gModulationStr[mod];
+#else
                 t = gModulationStr[mod];
+#endif
             break;
         }
 
@@ -1208,7 +1221,14 @@ void UI_DisplayMain(void)
             }
 
             if ((t != NULL) && (t[0] != '\0')) {
+#ifdef ENABLE_APRS_MSG
+                /* Signal icon occupies x0-22 on this line while
+                 * squelch is open; shift AP right of it then. */
+                const uint8_t tx = (APP_AprsActive() && g_SquelchLost) ? 24 : 3;
+                GUI_DisplaySmallest(t, tx, line == 0 ? 17 : 49, false, true);
+#else
                 GUI_DisplaySmallest(t, 3, line == 0 ? 17 : 49, false, true);
+#endif
             }
 
             GUI_DisplaySmallest(String, 68 + shift, line == 0 ? 17 : 49, false, true);
