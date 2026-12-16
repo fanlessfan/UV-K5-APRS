@@ -1136,17 +1136,32 @@ static void am_start_send(am_state_t *s)
  * PA never enabled. */
 static void am_beep(void)
 {
-    BK4819_WriteRegister(BK4819_REG_48, (11u << 12) | (58u << 4) | 8u);
     AUDIO_AudioPathOff();
+    BK4819_WriteRegister(BK4819_REG_48, (11u << 12) | (58u << 4) | 8u);
     BK4819_PlayTone(880, true);
     SYSTEM_DelayMs(2);
     AUDIO_AudioPathOn();
     SYSTEM_DelayMs(60);
     BK4819_ExitTxMute();
-    SYSTEM_DelayMs(150);
+    SYSTEM_DelayMs(125);
+    /* Fade the tone out instead of cutting it: abrupt gain/mute/amp
+     * steps popped ("ka da") after the beep on air. Ramp REG_48
+     * gain down over ~25 ms, then stock teardown order/delays
+     * (audio.c): EnterTxMute, 20 ms settle, amp off, 5 ms,
+     * TurnsOffTones_TurnsOnRX, 5 ms. Gains are zeroed while muted
+     * with the amp off, before am_rx_arm turns the amp back on. */
+    for (uint8_t g = 40u; g; g -= 8u) {
+        BK4819_WriteRegister(BK4819_REG_48,
+            (uint16_t)((11u << 12) | ((uint16_t)g << 4) | 8u));
+        SYSTEM_DelayMs(5);
+    }
     BK4819_EnterTxMute();
+    SYSTEM_DelayMs(20);
     AUDIO_AudioPathOff();
+    BK4819_WriteRegister(BK4819_REG_48, 11u << 12);  /* gains zero */
+    SYSTEM_DelayMs(5);
     BK4819_TurnsOffTones_TurnsOnRX();
+    SYSTEM_DelayMs(20);
     am_rx_arm();
 }
 #endif
