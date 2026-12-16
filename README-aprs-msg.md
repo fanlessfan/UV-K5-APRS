@@ -22,7 +22,7 @@ compiled out (`ENABLE_AUDIO_BAR=0`, `ENABLE_RSSI_BAR=0`).
   FM), so CHIRP data is untouched and a power cycle returns to the
   previous mode. F+0 does not open APRS.
 - The **main screen stays**: top = TX VFO frequency/icons as in FM,
-  mode indicator reads **APRS**, bottom three lines show
+  mode indicator reads **AP**, bottom three lines show
   `Own>Dest path`, inbox (or message text), and status
   (`PTT` ready / `wait ackNN try n/4` / `ACK NN` / `no ack`).
   RX runs as a background task; it keeps listening while MENU is
@@ -94,8 +94,8 @@ Build: `make` (APRS MSG on by default; `ENABLE_APRS_MSG=0` returns
 to the exact stock size). Packed bin needs `crcmod`
 (`pip install crcmod`) or any fw-pack equivalent.
 
-Sizes (default build): flash text 61080 + data 20 = 61100 of 61439
-(web-flasher limit; 339 free); RAM data+bss 3544 of 16384. Stock
+Sizes (default build): flash text 61312 + data 20 = 61332 of 61439
+(web-flasher limit; 107 free); RAM data+bss 3544 of 16384. Stock
 without APRS MSG: 53824 + 20. Flash trades for APRS integration:
 audio/mic bar, RSSI bar, 1750 Hz tone burst (`ENABLE_TX1750=0`) and
 display invert (`ENABLE_FEAT_F4HWN_INV=0`) compiled out.
@@ -108,8 +108,9 @@ display invert (`ENABLE_FEAT_F4HWN_INV=0`) compiled out.
 2. K5: set ApOwn/ApDst/ApMsg in MENU, Menu -> Mode -> APRS (main
    screen, APRS indicator, bottom info), PTT. Expect red LED ~1 s,
    D75 shows the message, K5 bottom line shows `ACK NN`.
-3. D75 sends a numbered message to Own: K5 inbox shows it, green
-   LED during reception, red auto-ack burst, D75 stops retrying.
+3. D75 sends a numbered message to Own: K5 beeps once (new message
+   only, not ACK/retransmit copy), inbox shows it, green LED during
+   reception, red auto-ack burst, D75 stops retrying.
 4. D75 off: K5 retries at 30 s intervals, four transmissions max,
    then `no ack`. EXIT responsive throughout except the ~1 s TX.
 5. Invalid profile (clear Own): PTT refuses, nothing transmits.

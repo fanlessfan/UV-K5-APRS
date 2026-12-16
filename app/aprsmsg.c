@@ -359,6 +359,18 @@ typedef struct {
     uint8_t num;        /* ack/rej number, or message {NN (0 = unnumbered) */
 } am_rx_t;
 
+/* One-byte hash of a received message (sender, SSID, number, text):
+ * a retransmit/digipeater copy hashes the same and is not new, so
+ * it does not beep again. A collision can only suppress a beep,
+ * never inbox or auto-ack. Same scheme as K1 APRS MSG v1.1. */
+static uint8_t am_msg_hash(const am_rx_t *r)
+{
+    uint8_t h = (uint8_t)(r->srcSsid + r->num + r->textLen + r->srcLen);
+    for (uint8_t i = 0; i < r->srcLen; i++) h = (uint8_t)(h + r->src[i]);
+    for (uint8_t i = 0; i < r->textLen; i++) h = (uint8_t)(h + r->text[i]);
+    return h;
+}
+
 static bool am_addressee_is_us(const am_profile_t *p, const uint8_t *a)
 {
     uint8_t n = 0;
@@ -815,7 +827,7 @@ typedef struct {
     uint8_t      sentFrm[AM_FRAME_MAX];
     char         inbox[AM_MSG_MAX];
     char         inboxFrom[AM_CALL_MAX];
-    uint8_t      inboxLen, inboxFromLen, inboxSsid;
+    uint8_t      inboxLen, inboxFromLen, inboxSsid, inboxHash;
     char         ackTo[AM_CALL_MAX];
     uint8_t      ackToLen, ackToSsid, ackPendNum, ackedNum;
     uint32_t     retryAt, giveUpAt, ackAt, sendReqAt, ackedAt, blankUntil;
@@ -1080,6 +1092,28 @@ static void am_start_send(am_state_t *s)
     s->dirty = true;
 }
 
+#ifndef APRSMSG_DIAG
+/* Beep once for a new message, K1 v1.1 style (880 Hz, 150 ms).
+ * AUDIO_PlayBeep cannot be used: it returns while FUNCTION_RECEIVE
+ * (APRS forces receive) and leaves REG_71/REG_30 in TX-tone state.
+ * PlayTone + TurnsOffTones_TurnsOnRX is the stock beep teardown;
+ * am_rx_arm then restores AF FM, REG_48 gains zero and the FSK
+ * engine exactly as proven. REG_48 gains are raised for the beep
+ * only (arm zeroes them for silence). No TX: PA never enabled,
+ * EnterTxMute throughout except the tone-to-speaker path stock
+ * beeps use. */
+static void am_beep(void)
+{
+    BK4819_WriteRegister(BK4819_REG_48, (11u << 12) | (58u << 4) | 8u);
+    BK4819_PlayTone(880, true);
+    BK4819_ExitTxMute();
+    SYSTEM_DelayMs(150);
+    BK4819_EnterTxMute();
+    BK4819_TurnsOffTones_TurnsOnRX();
+    am_rx_arm();
+}
+#endif
+
 static void am_on_rx(am_state_t *s, const am_rx_t *r)
 {
     if (r->kind == AM_RX_ACK || r->kind == AM_RX_REJ) {
@@ -1091,12 +1125,20 @@ static void am_on_rx(am_state_t *s, const am_rx_t *r)
         return;
     }
     if (r->kind != AM_RX_MSG) return;
+    uint8_t h = am_msg_hash(r);
+    bool dup = h == s->inboxHash && s->inboxFromLen;
+    s->inboxHash = h;
     memcpy(s->inbox, r->text, r->textLen);
     s->inboxLen = r->textLen;
     memcpy(s->inboxFrom, r->src, r->srcLen);
     s->inboxFromLen = r->srcLen;
     s->inboxSsid = r->srcSsid;
     s->dirty = true;
+#ifndef APRSMSG_DIAG
+    if (!dup) am_beep();   /* new message only: never ack/rej/copy */
+#else
+    (void)dup;
+#endif
     if (!r->num) return;
     uint32_t now = am_now_ms();
     if (s->ackedAt && r->num == s->ackedNum && r->srcSsid == s->ackToSsid &&

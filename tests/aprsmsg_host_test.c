@@ -161,6 +161,19 @@ int main(void)
         CHECK(strcmp(two, "99") == 0);
     }
 
+    /* beep dedup hash: copy hashes same, new number/text differs */
+    {
+        am_rx_t a = { AM_RX_MSG, "VA3EFZ", 6, 7, "HELLO", 5, 7 };
+        am_rx_t b = a;
+        CHECK(am_msg_hash(&a) == am_msg_hash(&b));
+        b.num = 8;
+        CHECK(am_msg_hash(&a) != am_msg_hash(&b));
+        b = a; b.text[0] = 'J';
+        CHECK(am_msg_hash(&a) != am_msg_hash(&b));
+        b = a; b.srcSsid = 9;
+        CHECK(am_msg_hash(&a) != am_msg_hash(&b));
+    }
+
     printf("aprsmsg host tests: %d checks passed\n", checks);
     return 0;
 }

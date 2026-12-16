@@ -418,7 +418,14 @@ void DisplayRSSIBar(const bool now)
         Level = 0;
     }
 
+#ifdef ENABLE_APRS_MSG
+    /* APRS top screen is the TX VFO at line 0 (isMainOnly), whatever
+     * RX_VFO says: icon/AP live on framebuffer[2], y17. */
+    uint8_t *pLine = APP_AprsActive() ? gFrameBuffer[2] :
+                     (gEeprom.RX_VFO == 0)? gFrameBuffer[2] : gFrameBuffer[6];
+#else
     uint8_t *pLine = (gEeprom.RX_VFO == 0)? gFrameBuffer[2] : gFrameBuffer[6];
+#endif
     if (now)
         memset(pLine, 0, 23);
 #ifdef ENABLE_APRS_MSG
@@ -437,9 +444,11 @@ void DisplayRSSIBar(const bool now)
     /* The memset above erases the mode indicator, which shares
      * this line (smallest font, y17/y49): redraw AP every update,
      * right of the bars while squelch is open, at x3 idle. */
-    if (APP_AprsActive() && !gSetting_set_gui)
-        GUI_DisplaySmallest("AP", g_SquelchLost ? 24 : 3,
-                            gEeprom.RX_VFO == 0 ? 17 : 49, false, true);
+    /* Unconditional in APRS mode: with SetGUI on, the main draw puts
+     * the mode text in small font on this same line and the memset
+     * above erases it; skipping the redraw then left AP blank. */
+    if (APP_AprsActive())
+        GUI_DisplaySmallest("AP", g_SquelchLost ? 24 : 3, 17, false, true);
 #endif
     if (now)
         ST7565_BlitFullScreen();
