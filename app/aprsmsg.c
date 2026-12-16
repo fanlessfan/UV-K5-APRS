@@ -304,7 +304,8 @@ static uint8_t am_is_ui(const uint8_t *f, uint16_t n)
 }
 
 #ifdef APRSMSG_DIAG
-static uint16_t am_diag_irq, am_diag_words, am_diag_polls, am_diag_carrier;
+static uint16_t am_diag_irq, am_diag_words, am_diag_polls, am_diag_carrier,
+                am_diag_reg0b, am_diag_afmax;
 static uint8_t am_diag_sync, am_diag_full, am_diag_fin, am_diag_frames,
                am_diag_fcsfail, am_diag_variant, am_diag_phase;
 #endif
@@ -638,8 +639,12 @@ static void am_rx_arm(void)
      * 1 FFSK 1200/2400 (RX mode/BW 100)
      * 2 FSK 1.2K (RX mode/BW 000)
      * 3 reference + speaker amp on + REG_48 AF gain max (hear AFSK)
-     * 4 reference + REG_30 = 0xC1FE stock idle value
-     * 5 reference + 4-byte sync 0xFEFEFEFE, preamble/sync len 0x68 */
+     * 4 reference + AF FM (speaker amp still off)
+     * 5 reference + 4-byte sync 0xFEFEFEFE, preamble/sync len 0x68
+     * Safety: REG_30=0xC1FE (old variant 4) keys the TX link on
+     * this hardware (carrier, no red LED) and leaked into variant
+     * 5 because nothing restored it. Every arm now forces the RX
+     * link state first; no variant may key TX. */
     if (am_diag_variant == 3u) {
         BK4819_WriteRegister(BK4819_REG_48, (11u << 12) | (58u << 4) | 8u);
         AUDIO_AudioPathOn();
@@ -650,8 +655,16 @@ static void am_rx_arm(void)
         AUDIO_AudioPathOff();
         gEnableSpeaker = false;
     }
-    if (am_diag_variant == 4u)
-        BK4819_WriteRegister(BK4819_REG_30, 0xC1FE);
+    BK4819_RX_TurnOn();   /* restore RX link, unkey any TX state */
+    BK4819_EnterTxMute();
+    BK4819_WriteRegister(BK4819_REG_51, 0);
+    if (am_diag_variant == 4u) {   /* AF FM + DTMF decoder off */
+        BK4819_SetAF(BK4819_AF_FM);
+        BK4819_DisableDTMF();
+    } else {
+        BK4819_SetAF(BK4819_AF_MUTE);
+        BK4819_EnableDTMF();
+    }
 #endif
     BK4819_WriteRegister(BK4819_REG_70, (1u << 15) | (1u << 7) | 96u);
     BK4819_WriteRegister(BK4819_REG_71, AM_F_SPACE);
@@ -661,7 +674,7 @@ static void am_rx_arm(void)
         uint8_t mode = am_diag_variant == 1u ? 4u :
                        am_diag_variant == 2u ? 0u : 7u;
         BK4819_WriteRegister(BK4819_REG_58,
-            (uint16_t)((1u << 13) | (mode << 10) | (3u << 8) |
+            (uint16_t)((mode << 10) | (3u << 8) |   /* TX mode 000 */
                        (3u << 6) | (mode == 7u ? 1u : mode) << 1 | 1u));
     }
 #else
@@ -670,8 +683,8 @@ static void am_rx_arm(void)
 #endif
     BK4819_WriteRegister(BK4819_REG_5A, 0xFEFE);  /* NRZI flag-run sync */
 #ifdef APRSMSG_DIAG
-    if (am_diag_variant == 5u)
-        BK4819_WriteRegister(BK4819_REG_5B, 0xFEFE);
+    BK4819_WriteRegister(BK4819_REG_5B,
+                         am_diag_variant == 5u ? 0xFEFE : 0);
 #endif
     BK4819_WriteRegister(BK4819_REG_5C, 0xAA30);  /* engine CRC off */
     BK4819_WriteRegister(BK4819_REG_5D, (uint16_t)(239u << 8));
@@ -739,6 +752,10 @@ static uint16_t am_rx_poll(am_hdlc_t *h, bool *busy, bool *capturing,
     am_diag_polls++;
     if (BK4819_GetRSSI_dBm() > -100) am_diag_carrier++;
     am_diag_irq = (uint16_t)(am_diag_irq | raw);
+    am_diag_reg0b = (uint16_t)(am_diag_reg0b |
+                               BK4819_ReadRegister(BK4819_REG_0B));
+    {   uint16_t af = BK4819_ReadRegister(BK4819_REG_6F) & 0x7Fu;
+        if (af > am_diag_afmax) am_diag_afmax = af; }
     if (bits & (1u << 1)) am_diag_sync++;
     if (bits & (1u << 12)) am_diag_full++;
     if (bits & (1u << 13)) am_diag_fin++;
@@ -853,7 +870,7 @@ static void am_draw(am_state_t *s)
         am_line(6, "6/EXIT back");
     } else {
 #ifdef APRSMSG_DIAG
-        /* Diag v2, * cycles variant 0-5 (counters reset):
+        /* Diag v3, * cycles variant 0-5 (counters reset):
          * line0: D<variant> sNN aNN wNN  sync/almost-full/FIFO words
          * line1: oNN fNN r-108          frames/FCS fail/RSSI dBm
          * line2: iXXXX pNN cNN          REG_02 OR-latch hex,
@@ -900,9 +917,9 @@ static void am_draw(am_state_t *s)
                 o = am_put2(o, (uint8_t)(am_diag_carrier % 100u));
                 /* readback pair, alternating each redraw phase */
                 *o++ = ' ';
-                uint16_t rb = BK4819_ReadRegister(
-                    am_diag_phase ? BK4819_REG_59 : BK4819_REG_58);
-                *o++ = am_diag_phase ? '9' : '8';
+                uint16_t rb = am_diag_phase ? am_diag_afmax
+                                            : am_diag_reg0b;
+                *o++ = am_diag_phase ? 'A' : 'b';
                 for (int8_t sh = 12; sh >= 0; sh = (int8_t)(sh - 4)) {
                     uint8_t d = (uint8_t)((rb >> sh) & 0xFu);
                     *o++ = (char)(d < 10u ? '0' + d : 'A' + (int)d - 10);
@@ -985,6 +1002,9 @@ static bool am_tx_allowed(void)
 
 static bool am_transmit_msg(am_state_t *s)
 {
+#ifdef APRSMSG_DIAG
+    (void)s; return false;   /* diag build never keys TX */
+#endif
     if (s->txCount >= AM_MAX_TX || !am_tx_allowed()) return false;
     s->txCount++;
     bool ok = am_transmit(&s->p, s->sentFrm, s->sentLen);
@@ -1082,7 +1102,11 @@ static void am_house(am_state_t *s, bool busy)
             uint8_t frame[AM_FRAME_MAX];
             uint8_t n = am_build_frame(&s->p, s->ackTo, s->ackToLen,
                                        s->ackToSsid, ack, 5, 0, frame);
+#ifdef APRSMSG_DIAG
+            (void)n; if (false) {
+#else
             if (am_transmit(&s->p, frame, n)) {
+#endif
                 s->ackedNum = s->ackPendNum;
                 s->ackedAt = am_now_ms();
             }
@@ -1245,7 +1269,8 @@ static void am_main_key(am_state_t *s, KEY_Code_t key, uint32_t now)
 #ifdef APRSMSG_DIAG
     case KEY_STAR:
         am_diag_variant = (uint8_t)((am_diag_variant + 1u) % 6u);
-        am_diag_irq = am_diag_words = am_diag_polls = am_diag_carrier = 0;
+        am_diag_irq = am_diag_words = am_diag_polls = am_diag_carrier =
+            am_diag_reg0b = am_diag_afmax = 0;
         am_diag_sync = am_diag_full = am_diag_fin =
             am_diag_frames = am_diag_fcsfail = 0;
         s->capturing = false;
@@ -1436,6 +1461,7 @@ void APP_RunAprsMsg(void)
     }
 
     am_rx_stop();
+    BK4819_RX_TurnOn();   /* guarantee TX link off on EXIT */
     BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
     gRxVfo->Modulation = snapMod;
     gRxVfo->freq_config_RX.CodeType = snapRxCode;
