@@ -989,12 +989,18 @@ void MAIN_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 //  }
 
 #ifdef ENABLE_APRS_MSG
-    /* APRS inbox: plain 6 (empty freq input) opens list;
-     * UP/DOWN/EXIT consumed only while list open. */
+    /* APRS inbox: plain 6 always toggles list, never a freq
+     * digit; mid-entry it cancels the partial entry (digits
+     * already applied live stay). UP/DOWN/EXIT consumed only
+     * while list open. */
     if (bKeyPressed && !bKeyHeld && !gWasFKeyPressed &&
-        (Key != KEY_6 || !gInputBoxIndex) &&
-        APP_AprsInboxKey(Key))
+        APP_AprsInboxKey(Key)) {
+        if (Key == KEY_6) {
+            gInputBoxIndex     = 0;
+            gKeyInputCountdown = 0;
+        }
         return;
+    }
 #endif
     switch (Key) {
 #ifdef ENABLE_FEAT_F4HWN

@@ -80,8 +80,9 @@ ApPath, ApLvl, ApTwst, ApNum, ApMsg**. Value items work like any
 menu setting (MENU, UP/DOWN, MENU). Text items (ApOwn/ApDst/ApMsg):
 MENU, MENU opens the multi-tap editor; MENU saves, EXIT cancels.
 PTT on the main screen sends. Inbox holds the last 16 messages
-(RAM only), newest shown on the bottom line. **Key 6** (empty
-frequency input) opens the inbox list in the bottom lines:
+(RAM only), newest shown on the bottom line. **Key 6** always
+opens the inbox list in the bottom lines (never a frequency
+digit; mid-entry it cancels the partial entry):
 `03/16 VA3EFZ-7` plus the message text; UP = newer, DOWN =
 older, EXIT/6 back. Opening the list marks all read; if all
 16 slots are unread, a new numbered message gets `rejNN`
