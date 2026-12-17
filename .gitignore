@@ -7,7 +7,7 @@ firmware
 .cache
 compile_commands.json
 .vscode
-/docs
+/docs/html
 k5_eeprom.raw
 f4hwn
 f4hwn.*
