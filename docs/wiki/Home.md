@@ -1,4 +1,4 @@
-# VA3EFZ-K5 — UV-K5 APRS Wiki
+# UV-K5-APRS — UV-K5 APRS Wiki
 
 APRS messaging firmware for the Quansheng **UV-K5 V1** (only).
 Version 1.0.

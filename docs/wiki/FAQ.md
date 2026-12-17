@@ -1,6 +1,6 @@
 # FAQ
 
-**Why isn't my K5 in the TH-D75 station list?** Station list shows position beacons. VA3EFZ-K5 sends messages only (no beacon yet). D75 shows broadcast as `dM` / `MSG G<-CALL` (G = group message to ALL).
+**Why isn't my K5 in the TH-D75 station list?** Station list shows position beacons. UV-K5-APRS sends messages only (no beacon yet). D75 shows broadcast as `dM` / `MSG G<-CALL` (G = group message to ALL).
 
 **K5/K1 shows REJ?** Destination inbox full of unread (K5: 16, K1: 1, D75: 95). Read messages there, resend.
 

@@ -1,8 +1,8 @@
-# VA3EFZ-K5 — UV-K5 APRS
+# UV-K5-APRS — UV-K5 APRS
 
 **Version 1.0** · APRS messaging firmware for the **Quansheng UV-K5 V1**
 
-VA3EFZ-K5 turns a UV-K5 V1 into a real APRS messenger. APRS is a
+UV-K5-APRS turns a UV-K5 V1 into a real APRS messenger. APRS is a
 first-class radio **Mode** (FM / APRS), fully integrated into the
 radio — not an add-on screen. Send and receive directed APRS
 messages with acknowledgements, read them in a full-screen inbox,
@@ -111,7 +111,7 @@ beacons); the D75 shows group messages as `MSG G<-CALL`.
 ## Install
 
 1. **Back up your EEPROM first** (CHIRP download or k5prog).
-2. Download `VA3EFZ-K5-v1.0.packed.bin` from
+2. Download `UV-K5-APRS-v1.0.packed.bin` from
    [Releases](https://github.com/fanlessfan/UV-K5-APRS/releases).
 3. Flash with the [uvtools web flasher](https://egzumer.github.io/uvtools/)
    (or k5prog / UV Studio): radio off, **hold PTT, power on**
@@ -159,7 +159,7 @@ Full guide: see the [Wiki](https://github.com/fanlessfan/UV-K5-APRS/wiki).
 
 Two-way messaging with acks both ways against a Kenwood TH-D75
 and a UV-K1 running APRS MSG, including broadcast-to-ALL
-(D75 shows `dM` / `MSG G<-VA3EMQ-5`), inbox-full `rejNN`,
+(D75 shows `dM` / `MSG G<-CALL`), inbox-full `rejNN`,
 unread flash, broadcast-FM-in-APRS alerting, and flashlight.
 212 host tests pass.
 
