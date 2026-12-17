@@ -2033,6 +2033,24 @@ void APP_AprsCfgEdit(uint8_t id)
     am_pending = true;
 }
 
+/* Modal loops block the main loop, so APP_TimeSlice500ms never
+ * runs inside them: a new message set RxBlinkLed=2 but the SetEOT
+ * beeps only played after exit (Fei 2026-12-17, inbox open).
+ * Consume the scheduler's 500 ms flag here (same pattern as
+ * spectrum.c) and step only the EOT sequence -- the rest of the
+ * 500 ms slice stays paused as before, and its RSSI-bar tail must
+ * not draw over the modal screen. Triggering is unchanged:
+ * am_on_rx sets RxBlinkLed only for a new valid message, never
+ * ACK/REJ/duplicate. On exit the main loop resumes the sequence
+ * if it is still running. */
+static void am_modal_eot_step(void)
+{
+    if (gNextTimeslice_500ms) {
+        gNextTimeslice_500ms = false;
+        UI_MAIN_EotStep500ms();
+    }
+}
+
 /* Modal loop shared by text editor and full-screen inbox:
  * main loop blocked, APRS RX/ack/retry keep running inside. */
 static void am_editor_loop(am_state_t *s)
@@ -2046,6 +2064,7 @@ static void am_editor_loop(am_state_t *s)
     am_background = false;   /* main loop blocked: poll REG_02 here */
     while (s->running && s->screen == AM_SCR_EDIT) {
         if (am_active) am_step(false);
+        am_modal_eot_step();
         KEY_Code_t key = KEYBOARD_Poll();
         uint32_t now = am_now_ms();
         if (key != held) {
@@ -2142,6 +2161,7 @@ static void am_run_inbox(void)
     am_background = false;
     for (;;) {
         if (am_active) am_step(false);
+        am_modal_eot_step();
         KEY_Code_t key = KEYBOARD_Poll();
         uint32_t now = am_now_ms();
         bool act = am_key_press_edge(held, key, KEY_INVALID);

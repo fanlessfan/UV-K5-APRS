@@ -503,7 +503,15 @@ void UI_MAIN_PrintAGC(bool now)
 }
 #endif
 
-void UI_MAIN_TimeSlice500ms(void)
+/* One SetEOT step; true if the sequence consumed this slice.
+ * Split out so the APRS modal loops (full-screen inbox, editor),
+ * which block the main loop and so never see APP_TimeSlice500ms,
+ * can step the sequence themselves -- otherwise a message arriving
+ * in the inbox queued RxBlinkLed=2 silently and the beeps only
+ * played on exit. The modal loops must not call the whole
+ * UI_MAIN_TimeSlice500ms: its tail draws the RSSI bar over the
+ * inbox screen. */
+bool UI_MAIN_EotStep500ms(void)
 {
 #ifdef ENABLE_FEAT_F4HWN // Blink Green Led for white...
     /* SetEOT sequence, one step per 500 ms slice. FM behaviour is
@@ -549,9 +557,16 @@ void UI_MAIN_TimeSlice500ms(void)
         {
             RxBlinkLed = 0;
         }
-        return;
+        return true;
     }
 #endif
+    return false;
+}
+
+void UI_MAIN_TimeSlice500ms(void)
+{
+    if (UI_MAIN_EotStep500ms())
+        return;
     if (gScreenToDisplay == DISPLAY_MAIN) {
 #ifdef ENABLE_AGC_SHOW_DATA
         UI_MAIN_PrintAGC(true);

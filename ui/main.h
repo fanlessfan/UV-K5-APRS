@@ -18,6 +18,7 @@
 #define UI_MAIN_H
 
 #include <stdint.h>
+#include <stdbool.h>
 
 enum center_line_t {
     CENTER_LINE_NONE = 0,
@@ -42,6 +43,7 @@ extern const int8_t dBmCorrTable[7];
 
 void UI_DisplayAudioBar(void);
 void UI_MAIN_TimeSlice500ms(void);
+bool UI_MAIN_EotStep500ms(void);  /* SetEOT step; APRS modal loops */
 #ifdef ENABLE_FEAT_F4HWN
 extern int8_t RxBlinkLed;         /* SetEOT sequence state (ui/main.c) */
 extern int8_t RxBlinkLedCounter;
