@@ -35,7 +35,8 @@ channel to VFO (F+1) compiled out for reboot persistence
   3-6) show `Own>Dest`, inbox `From:text` (or the outgoing
   message) over two lines, and path + status (`DIRECT PTT`
   ready / `DIRECT wait07 1/4` / `DIRECT ACK 07` /
-  `DIRECT no ack 07`; an error note replaces that line).
+  `DIRECT no ack 07` / `DIRECT bcast sent`; an error note
+  replaces that line).
   No signal line (removed 2026-12-16; top antenna/bars icon
   unchanged). Lines are at
   most 18 small-font chars, `~` marks a cut; a longer line would
@@ -105,10 +106,19 @@ running while the inbox or an editor is open.
 - Level/Twist are TX AFSK tone gain/balance; defaults 66/0 are the
   proven K1 values — leave them unless a hardware TNC misses frames.
 - Defaults: path DIRECT, message `HELLO`, own SSID 7, dest SSID 0.
-  Nothing transmits until Own, Dest and Message are all set.
+  Nothing transmits until Own and Message are set. **ApDst empty
+  (clear it in the editor with F, MENU saves; menu shows `ALL`,
+  main screen `Own>ALL`) = broadcast**: PTT/compose sends the
+  message unnumbered to addressee `ALL` (`:ALL      :text`),
+  single TX on the configured path, no ack wait, no retry,
+  status `bcast sent`. A received `ALL` message lands in the
+  inbox with the usual SetEOT alert and unread flash but is
+  never auto-acked or rejected; replying to it (MENU in inbox)
+  sends a directed message to its sender. `BLN` bulletins are
+  not taken (they would flood the 16-slot inbox).
 
-Sending: PTT transmits once and waits for `ackNN`/`rejNN`
-from Dest. No ack in 30 s retries the same frame/number, at most
+Sending: with ApDst set, PTT transmits once and waits for
+`ackNN`/`rejNN` from Dest. No ack in 30 s retries the same frame/number, at most
 **four transmissions total**, then `no ack`. PTT while waiting resends
 now (within the cap). A numbered message addressed to you is shown
 and auto-acked (deduped per sender+number for a minute, rate limited
@@ -151,8 +161,8 @@ spectrum/bandscope off, screenshot on
 (`ENABLE_FEAT_F4HWN_SCREENSHOT=1`, K5Viewer screen mirror over
 UART; UART on for CHIRP/k5prog/viewer).
 
-Sizes (default build): flash text 57712 + data 16 = 57728,
-packed 57746 of 61439 (web-flasher limit; 3693 free);
+Sizes (default build): flash text 58360 + data 16 = 58376,
+packed 58394 of 61439 (web-flasher limit; 3045 free);
 RAM data+bss 7512 of 16384 (screenshot frame buffers).
 Flash trades for APRS + Broadcast FM + screenshot: audio/mic
 bar, RSSI bar, 1750 Hz tone burst, display invert, flashlight,

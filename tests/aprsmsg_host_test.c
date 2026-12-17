@@ -42,7 +42,7 @@ int main(void)
     am_defaults(&p);
     CHECK(p.ownSsid == 7 && p.level == 66 && p.num == 1);
     CHECK(p.msgLen == 5 && memcmp(p.msg, "HELLO", 5) == 0);
-    CHECK(!am_profile_complete(&p));          /* no own/dest yet */
+    CHECK(!am_profile_sendable(&p));          /* no own yet */
 
     /* station parsing */
     char call[6]; uint8_t len, ssid;
@@ -61,7 +61,7 @@ int main(void)
     /* profile for frame tests: VA3EMQ-7 -> VA3EFZ-7 DIRECT */
     memcpy(p.own, "VA3EMQ", 6); p.ownLen = 6;
     memcpy(p.dst, "VA3EFZ", 6); p.dstLen = 6; p.dstSsid = 7;
-    CHECK(am_profile_complete(&p));
+    CHECK(am_profile_sendable(&p) && !am_dst_broadcast(&p));
 
     uint8_t frame[AM_FRAME_MAX];
     uint8_t n = am_build_frame(&p, p.dst, p.dstLen, p.dstSsid,
@@ -202,7 +202,7 @@ int main(void)
 
     /* beep dedup hash: copy hashes same, new number/text differs */
     {
-        am_rx_t a = { AM_RX_MSG, "VA3EFZ", 6, 7, "HELLO", 5, 7 };
+        am_rx_t a = { AM_RX_MSG, "VA3EFZ", 6, 7, "HELLO", 5, 7, false };
         am_rx_t b = a;
         CHECK(am_msg_hash(&a) == am_msg_hash(&b));
         b.num = 8;
@@ -218,7 +218,7 @@ int main(void)
      * unnumbered ignore, mark-read allows overwrite oldest */
     {
         am_inbox_t box; memset(&box, 0, sizeof(box));
-        am_rx_t m = { AM_RX_MSG, "VA3EFZ", 6, 7, "HELLO", 5, 7 };
+        am_rx_t m = { AM_RX_MSG, "VA3EFZ", 6, 7, "HELLO", 5, 7, false };
         CHECK(am_inbox_push(&box, &m) == AM_IN_STORED);
         CHECK(box.count == 1);
         CHECK(am_inbox_push(&box, &m) == AM_IN_DUP);
@@ -292,7 +292,7 @@ int main(void)
                      "VA3EMQ-15>VA3EMQ-~") == 0);
         CHECK(strlen(line) == 18);
         am_defaults(&d);
-        CHECK(strcmp(am_format_own_dst(line, &d), "set ApOwn>ApDst") == 0);
+        CHECK(strcmp(am_format_own_dst(line, &d), "set ApOwn>ALL") == 0);
 
         /* message over two lines, exact fit and cut */
         char l2[24];
@@ -338,6 +338,11 @@ int main(void)
                      "DIRECT no ack 07") == 0);
         CHECK(strcmp(am_format_path_status(line, 0, AM_ACK_WAIT, 0, 9),
                      "DIRECT wait01 4/4") == 0);
+        CHECK(strcmp(am_format_path_status(line, 0, AM_ACK_BCAST, 0, 1),
+                     "DIRECT bcast sent") == 0);
+        CHECK(strcmp(am_format_path_status(line, 2, AM_ACK_BCAST, 0, 1),
+                     "WIDE1+2 bcast sent") == 0);
+        CHECK(strlen(line) == 18);
 
     }
 
@@ -388,6 +393,82 @@ int main(void)
         CHECK(am_inbox_any_unread(&b2));
         am_inbox_mark_read_at(&b2, 0);
         CHECK(!am_inbox_any_unread(&b2));
+    }
+
+    /* Broadcast: ApDst empty = send unnumbered to ALL, single TX,
+     * no ack wait; received ALL goes to inbox, never ack/rej.
+     * Empty Own still never transmits. */
+    {
+        am_profile_t b;
+        am_defaults(&b);
+        memcpy(b.own, "VA3EMQ", 6); b.ownLen = 6; b.ownSsid = 5;
+        CHECK(am_dst_broadcast(&b));
+        CHECK(am_profile_sendable(&b));       /* own+msg, no dst */
+        b.ownLen = 0;
+        CHECK(!am_profile_sendable(&b));      /* no own: no TX */
+        b.ownLen = 6;
+        b.msgLen = 0;
+        CHECK(!am_profile_sendable(&b));      /* no message: no TX */
+        b.msgLen = 5;
+        memcpy(b.dst, "VA3EFZ", 6); b.dstLen = 6;
+        CHECK(!am_dst_broadcast(&b));
+        CHECK(am_profile_sendable(&b));
+        b.dstLen = 0; b.dstSsid = 0;
+
+        /* exact broadcast frame info: :ALL      :HELLO, no {NN */
+        uint8_t bf[AM_FRAME_MAX];
+        uint8_t bn = am_build_frame(&b, "ALL", 3, 0, b.msg, b.msgLen,
+                                    0, bf);
+        CHECK(bn == 7 + 7 + 2 + 1 + 9 + 1 + 5 + 2);
+        CHECK(memcmp(bf + 16, ":ALL      :HELLO", 16) == 0);
+        /* path still applies to broadcast */
+        b.path = 1;
+        bn = am_build_frame(&b, "ALL", 3, 0, b.msg, b.msgLen, 0, bf);
+        CHECK(bn == 7 + 7 + 7 + 2 + 1 + 9 + 1 + 5 + 2);
+        b.path = 0;
+
+        /* another station broadcasts: we receive it as bcast msg */
+        am_profile_t s2;
+        am_defaults(&s2);
+        memcpy(s2.own, "VA3EFZ", 6); s2.ownLen = 6; s2.ownSsid = 7;
+        bn = am_build_frame(&s2, "ALL", 3, 0, "CQ CQ", 5, 0, bf);
+        am_parse_frame(&b, bf, bn - 2, &r);
+        CHECK(r.kind == AM_RX_MSG && r.bcast && r.num == 0);
+        CHECK(r.textLen == 5 && memcmp(r.text, "CQ CQ", 5) == 0);
+        /* numbered broadcast: still a message, bcast flag set
+         * (am_on_rx never acks/rejs it) */
+        bn = am_build_frame(&s2, "ALL", 3, 0, "HI", 2, 9, bf);
+        am_parse_frame(&b, bf, bn - 2, &r);
+        CHECK(r.kind == AM_RX_MSG && r.bcast && r.num == 9);
+        /* "ackNN" text to ALL is a message, not an ack */
+        bn = am_build_frame(&s2, "ALL", 3, 0, "ack09", 5, 0, bf);
+        am_parse_frame(&b, bf, bn - 2, &r);
+        CHECK(r.kind == AM_RX_MSG && r.bcast);
+        /* ALL-0 accepted, ALLY / ALL-1 / BLN1 not broadcast */
+        bn = am_build_frame(&s2, "ALL", 3, 0, "HI", 2, 0, bf);
+        memcpy(bf + 17, "ALL-0    ", 9);
+        am_parse_frame(&b, bf, bn - 2, &r);
+        CHECK(r.kind == AM_RX_MSG && r.bcast);
+        memcpy(bf + 17, "ALLY     ", 9);
+        am_parse_frame(&b, bf, bn - 2, &r);
+        CHECK(r.kind == AM_RX_IGNORE);
+        memcpy(bf + 17, "ALL-1    ", 9);
+        am_parse_frame(&b, bf, bn - 2, &r);
+        CHECK(r.kind == AM_RX_IGNORE);
+        memcpy(bf + 17, "BLN1     ", 9);
+        am_parse_frame(&b, bf, bn - 2, &r);
+        CHECK(r.kind == AM_RX_IGNORE);
+        /* own broadcast heard back: ignored */
+        bn = am_build_frame(&b, "ALL", 3, 0, "HELLO", 5, 0, bf);
+        am_parse_frame(&b, bf, bn - 2, &r);
+        CHECK(r.kind == AM_RX_IGNORE);
+        /* directed message: bcast flag clear */
+        bn = am_build_frame(&s2, "VA3EMQ", 6, 5, "HI", 2, 3, bf);
+        am_parse_frame(&b, bf, bn - 2, &r);
+        CHECK(r.kind == AM_RX_MSG && !r.bcast && r.num == 3);
+        /* own>ALL on the main screen */
+        char line[24];
+        CHECK(strcmp(am_format_own_dst(line, &b), "VA3EMQ-5>ALL") == 0);
     }
 
     printf("aprsmsg host tests: %d checks passed\n", checks);

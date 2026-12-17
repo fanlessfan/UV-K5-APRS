@@ -16,7 +16,11 @@
  * auto-acked once the channel settles; the same sender+number is acked
  * at most once a minute and auto-acks are rate limited to one per 10 s
  * (deferred, not dropped). Own frames heard back are ignored. Invalid
- * or incomplete profile never transmits. LEDs: red solid = TX, green
+ * profile or empty Own never transmits. ApDst empty = broadcast:
+ * PTT/compose sends unnumbered to addressee ALL, single TX, no ack
+ * wait/retry, status "bcast sent"; a received ALL message goes to
+ * the inbox with the usual alert but is never auto-acked/rejected
+ * (Fei 2026-12-17). LEDs: red solid = TX, green
  * = carrier-qualified RX capture or SetEOT blink phase only (noise
  * sync alone never lights it; am_step arbitrates + resyncs both
  * LEDs), red slow flash (200 ms / 2 s) = unread inbox
@@ -167,9 +171,16 @@ static bool am_profile_valid(const am_profile_t *p)
     return true;
 }
 
-static bool am_profile_complete(const am_profile_t *p)
+/* Broadcast (Fei 2026-12-17): ApDst not set = send to the APRS
+ * broadcast addressee ALL, single TX, no ack wait/retry. Own
+ * must still be set: invalid/empty own never transmits. */
+static bool am_dst_broadcast(const am_profile_t *p)
 {
-    return am_profile_valid(p) && p->ownLen && p->dstLen && p->msgLen;
+    return p->dstLen == 0;
+}
+static bool am_profile_sendable(const am_profile_t *p)
+{
+    return am_profile_valid(p) && p->ownLen && p->msgLen;
 }
 
 /* Retry state machine, pure so host tests can drive it: while waiting
@@ -295,7 +306,8 @@ static char *am_format_wait(char *o, uint8_t ackNum, uint8_t txCount)
 static const char *const am_path_names[4] = {
     "DIRECT", "WIDE1-1", "WIDE1+2", "ARISS"
 };
-enum { AM_ACK_NONE = 0, AM_ACK_OK, AM_ACK_REJ, AM_ACK_GAVEUP, AM_ACK_WAIT };
+enum { AM_ACK_NONE = 0, AM_ACK_OK, AM_ACK_REJ, AM_ACK_GAVEUP, AM_ACK_WAIT,
+       AM_ACK_BCAST };
 
 static char *am_fit_line(char *buf)
 {
@@ -316,7 +328,7 @@ static char *am_format_own_dst(char *buf, const am_profile_t *p)
                   : am_put(o, "set ApOwn");
     *o++ = '>';
     o = p->dstLen ? am_put_call(o, p->dst, p->dstLen, p->dstSsid)
-                  : am_put(o, "ApDst");
+                  : am_put(o, "ALL");   /* no ApDst = broadcast */
     *o = 0;
     return am_fit_line(buf);
 }
@@ -373,6 +385,8 @@ static char *am_format_path_status(char *buf, uint8_t path,
         o = am_put(o, ackState == AM_ACK_OK ? "ACK " :
                       ackState == AM_ACK_REJ ? "REJ " : "no ack ");
         o = am_put2(o, ackNum);
+    } else if (ackState == AM_ACK_BCAST) {
+        o = am_put(o, "bcast sent");
     } else {
         o = am_put(o, "PTT");
     }
@@ -508,6 +522,7 @@ typedef struct {
     char    text[AM_MSG_MAX];
     uint8_t textLen;
     uint8_t num;        /* ack/rej number, or message {NN (0 = unnumbered) */
+    bool    bcast;      /* addressed to ALL: inbox, never auto-ack/rej */
 } am_rx_t;
 
 /* Multi-message inbox ring (RAM only), newest first by index.
@@ -626,6 +641,23 @@ static bool am_addressee_is_us(const am_profile_t *p, const uint8_t *a)
     return ssid == p->ownSsid;
 }
 
+/* Broadcast addressee "ALL" (space-padded, optional -0). BLN
+ * bulletins deliberately not taken: on a busy channel they
+ * would flood the 16-slot inbox. */
+static bool am_addressee_is_all(const uint8_t *a)
+{
+    if (a[0] != 'A' || a[1] != 'L' || a[2] != 'L') return false;
+    if (a[3] == '-') {
+        if (a[4] != '0') return false;
+        for (uint8_t i = 5; i < 9u; i++)
+            if (a[i] != ' ') return false;
+        return true;
+    }
+    for (uint8_t i = 3; i < 9u; i++)
+        if (a[i] != ' ') return false;
+    return true;
+}
+
 static void am_parse_frame(const am_profile_t *p, const uint8_t *f,
                            uint16_t n, am_rx_t *r)
 {
@@ -641,12 +673,13 @@ static void am_parse_frame(const am_profile_t *p, const uint8_t *f,
     const uint8_t *info = f + infoOff;
     uint16_t ilen = (uint16_t)(n - infoOff);
     if (ilen < 11u || info[0] != ':' || info[10] != ':') return;
-    if (!am_addressee_is_us(p, info + 1)) return;
+    r->bcast = am_addressee_is_all(info + 1);
+    if (!r->bcast && !am_addressee_is_us(p, info + 1)) return;
     const uint8_t *text = info + 11;
     uint8_t tlen = (uint8_t)(ilen - 11u > AM_MSG_MAX + 3u ? AM_MSG_MAX + 3u
                                                           : ilen - 11u);
     while (tlen && text[tlen - 1u] <= ' ') tlen--;   /* Kenwood CR trim */
-    if (tlen == 5u && text[3] >= '0' && text[3] <= '9' &&
+    if (!r->bcast && tlen == 5u && text[3] >= '0' && text[3] <= '9' &&
         text[4] >= '0' && text[4] <= '9' &&
         ((text[0] == 'a' && text[1] == 'c' && text[2] == 'k') ||
          (text[0] == 'r' && text[1] == 'e' && text[2] == 'j'))) {
@@ -1383,6 +1416,8 @@ static void am_draw(am_state_t *s)
                 o = am_put(o, s->ackState == AM_ACK_OK ? "ACK " :
                               s->ackState == AM_ACK_REJ ? "REJ " : "no ack ");
                 o = am_put2(o, s->ackNum);
+            } else if (s->ackState == AM_ACK_BCAST) {
+                o = am_put(o, "bcast sent");
             } else o = am_put(o, "PTT send * inbox");
             *o = 0;
             am_line(6, buf);
@@ -1417,8 +1452,8 @@ static bool am_transmit_msg(am_state_t *s)
 
 static void am_start_send(am_state_t *s)
 {
-    if (!am_profile_complete(&s->p)) {
-        strcpy(s->note, "set Own/Dest/Msg");
+    if (!am_profile_sendable(&s->p)) {
+        strcpy(s->note, "set Own/Msg");
         s->dirty = true;
         return;
     }
@@ -1427,16 +1462,29 @@ static void am_start_send(am_state_t *s)
         s->dirty = true;
         return;
     }
+    const bool bcast = am_dst_broadcast(&s->p);
     s->p.num = am_clamp_num(s->p.num);
-    s->sentLen = am_build_frame(&s->p, s->p.dst, s->p.dstLen, s->p.dstSsid,
-                                s->p.msg, s->p.msgLen, s->p.num, s->sentFrm);
+    /* No ApDst: broadcast to ALL, unnumbered (a {NN would invite
+     * acks), single TX, no ack wait/retry. Path as configured. */
+    s->sentLen = bcast
+        ? am_build_frame(&s->p, "ALL", 3, 0,
+                         s->p.msg, s->p.msgLen, 0, s->sentFrm)
+        : am_build_frame(&s->p, s->p.dst, s->p.dstLen, s->p.dstSsid,
+                         s->p.msg, s->p.msgLen, s->p.num, s->sentFrm);
     s->ackNum = s->p.num;
-    s->p.num = (uint8_t)(s->p.num >= 99u ? 1u : s->p.num + 1u);
-    am_save(&s->p);
+    if (!bcast) {
+        s->p.num = (uint8_t)(s->p.num >= 99u ? 1u : s->p.num + 1u);
+        am_save(&s->p);
+    }
     s->txCount = 0;
     s->note[0] = 0;
     if (!am_transmit_msg(s)) {
         strcpy(s->note, "TX failed");
+        s->dirty = true;
+        return;
+    }
+    if (bcast) {
+        s->ackState = AM_ACK_BCAST;
         s->dirty = true;
         return;
     }
@@ -1564,7 +1612,7 @@ static void am_on_rx(am_state_t *s, const am_rx_t *r)
 #else
     (void)dup;
 #endif
-    if (!r->num) return;
+    if (!r->num || r->bcast) return;   /* broadcast: never ack/rej */
     uint32_t now = am_now_ms();
     if (s->ackedAt && r->num == s->ackedNum && r->srcSsid == s->ackToSsid &&
         am_eq_call(r->src, r->srcLen, s->ackTo, s->ackToLen) &&
@@ -1597,7 +1645,10 @@ static void am_house(am_state_t *s, bool busy)
     if (s->ackAt && am_due(now, s->ackAt, AM_ACK_DEFER_MS, busy)) {
         bool fresh = (int32_t)(now - s->ackAt) < (int32_t)AM_ACK_DEFER_MS;
         s->ackAt = 0;
-        if (fresh && am_profile_complete(&s->p) && am_tx_allowed()) {
+        /* Auto-ack needs only a valid Own: empty ApDst (broadcast
+         * mode) must not stop acking a directed message to us. */
+        if (fresh && am_profile_valid(&s->p) && s->p.ownLen &&
+            am_tx_allowed()) {
             char ack[6] = "ack";
             if (s->ackPendNum & 0x80u) memcpy(ack, "rej", 3);
             am_put2(ack + 3, (uint8_t)(s->ackPendNum & 0x7Fu));
@@ -2220,7 +2271,7 @@ void APP_AprsCfgText(uint8_t id, char *buf)
         uint8_t len = own ? am_s.p.ownLen : am_s.p.dstLen;
         o = len ? am_put_call(o, own ? am_s.p.own : am_s.p.dst, len,
                               own ? am_s.p.ownSsid : am_s.p.dstSsid)
-                : am_put(o, "-");
+                : am_put(o, own ? "-" : "ALL");
         break;
     }
     case AM_CFG_PATH: o = am_put(o, am_path_names[am_s.p.path]); break;
