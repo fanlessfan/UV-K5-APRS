@@ -173,21 +173,61 @@ int main(void)
         b = a; b.srcSsid = 9;
         CHECK(am_msg_hash(&a) != am_msg_hash(&b));
 
-        /* beep trigger: initial empty inbox always new (even hash
-         * 0), copy not new, different message new */
-        CHECK(am_beep_is_new(am_msg_hash(&a), 0, 0));
-        CHECK(am_beep_is_new(0, 0, 0));
-        CHECK(!am_beep_is_new(am_msg_hash(&a), am_msg_hash(&a), 6));
-        CHECK(am_beep_is_new(am_msg_hash(&b), am_msg_hash(&a), 6));
     }
 
-    /* APRS-mode persistence pad byte: roundtrip FM/AM/USB, garbage
+    /* inbox ring: store, newest first, dup, full+unread rej,
+     * unnumbered ignore, mark-read allows overwrite oldest */
+    {
+        am_inbox_t box; memset(&box, 0, sizeof(box));
+        am_rx_t m = { AM_RX_MSG, "VA3EFZ", 6, 7, "HELLO", 5, 7 };
+        CHECK(am_inbox_push(&box, &m) == AM_IN_STORED);
+        CHECK(box.count == 1);
+        CHECK(am_inbox_push(&box, &m) == AM_IN_DUP);
+        CHECK(box.count == 1);
+        m.num = 8; memcpy(m.text, "SECOND", 6); m.textLen = 6;
+        CHECK(am_inbox_push(&box, &m) == AM_IN_STORED);
+        CHECK(strcmp(am_inbox_at(&box, 0)->text, "SECOND") == 0);
+        CHECK(strcmp(am_inbox_at(&box, 1)->text, "HELLO") == 0);
+        /* fill remaining 14 slots, all unread */
+        for (uint8_t i = 0; i < 14; i++) {
+            m.num = (uint8_t)(10 + i);
+            m.text[0] = (char)('A' + i); m.textLen = 1;
+            CHECK(am_inbox_push(&box, &m) == AM_IN_STORED);
+        }
+        CHECK(box.count == AM_INBOX_N);
+        m.num = 50; m.text[0] = 'Z';
+        CHECK(am_inbox_push(&box, &m) == AM_IN_REJ);
+        CHECK(box.count == AM_INBOX_N);
+        m.num = 0;
+        CHECK(am_inbox_push(&box, &m) == AM_IN_IGNORE);
+        /* dup of stored still dup when full */
+        m.num = 7; memcpy(m.text, "HELLO", 5); m.textLen = 5;
+        CHECK(am_inbox_push(&box, &m) == AM_IN_DUP);
+        /* viewing marks read: next overwrites oldest (HELLO) */
+        am_inbox_mark_read(&box);
+        m.num = 51; m.text[0] = 'Y'; m.textLen = 1;
+        CHECK(am_inbox_push(&box, &m) == AM_IN_STORED);
+        CHECK(strcmp(am_inbox_at(&box, 0)->text, "Y") == 0);
+        CHECK(am_inbox_at(&box, AM_INBOX_N - 1)->num == 8);
+        /* wrap: many pushes keep newest-first order */
+        am_inbox_mark_read(&box);
+        for (uint8_t i = 0; i < 20; i++) {
+            m.num = (uint8_t)(60 + i); m.text[0] = (char)('a' + i % 26);
+            m.textLen = 1; am_inbox_mark_read(&box);
+            CHECK(am_inbox_push(&box, &m) == AM_IN_STORED);
+        }
+        CHECK(am_inbox_at(&box, 0)->num == 79);
+        CHECK(am_inbox_at(&box, 15)->num == 64);
+    }
+
+    /* APRS-mode persistence pad byte: FM prev (AM/USB prev maps
+     * to FM now), garbage
      * and cleared values never decode (no stuck APRS after reset) */
     {
         uint8_t prev = 99;
         CHECK(am_persist_decode(am_persist_encode(0), &prev) && prev == 0);
-        CHECK(am_persist_decode(am_persist_encode(1), &prev) && prev == 1);
-        CHECK(am_persist_decode(am_persist_encode(2), &prev) && prev == 2);
+        CHECK(am_persist_decode(am_persist_encode(1), &prev) && prev == 0);
+        CHECK(am_persist_decode(am_persist_encode(2), &prev) && prev == 0);
         CHECK(!am_persist_decode(0, &prev));
         CHECK(!am_persist_decode(0xFF, &prev));
         CHECK(!am_persist_decode(0xA3, &prev));

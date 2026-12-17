@@ -2,7 +2,9 @@
 
 Directed APRS messenger in resident firmware: a port of the UV-K1
 APRS CFG + APRS MSG overlay apps (fanlessfan/uv-k1-aprs-msg),
-integrated as a radio Mode like FM/AM/USB.
+integrated as a radio Mode like FM (AM/USB modes removed
+2026-12-16 to fund the multi-message inbox; stored AM/USB
+channel modulation maps to FM).
 
 **Status: TX and RX proven on air (Fei confirmed 2026-12-16).**
 While the screen is open the radio replicates the stock receive
@@ -17,13 +19,13 @@ channel to VFO (F+1) compiled out for reboot persistence
 
 ## Open / close
 
-- **Menu -> Mode -> APRS** enters APRS mode (FM/AM/USB/APRS); the
-  demodulator-cycle side-key action also reaches APRS after USB, and
+- **Menu -> Mode -> APRS** enters APRS mode (FM/APRS only); the
+  demodulator-cycle side-key action toggles FM/APRS, and
   a side key assigned to APRS MSG enters it directly. APRS mode
   survives reboot: it is persisted in the profile pad byte (never
   written to channel EEPROM; save/load map it to FM), so CHIRP data
   is untouched and a power cycle returns to the APRS main screen,
-  listening, profile intact. Changing Mode to FM/AM/USB in MENU
+  listening, profile intact. Changing Mode to FM in MENU
   clears the persistence. F+0 does not open APRS; in APRS mode it
   opens broadcast FM (below).
 - The **main screen stays**: top = TX VFO frequency/icons as in FM,
@@ -43,7 +45,7 @@ channel to VFO (F+1) compiled out for reboot persistence
   RX runs as a background task; it keeps listening while MENU is
   open (TX defers until back on the main screen).
 - **EXIT** on the main screen does not leave APRS. Only changing
-  Mode -> FM/AM/USB in MENU (or the demodulator-cycle side key)
+  Mode -> FM in MENU (or the demodulator-cycle side key)
   leaves APRS and restores the RF state. Dual watch, scan, VOX and
   power save are inhibited in APRS mode; frequency/channel keys and
   F+2 (A/B) / F+6 (power) still work and re-arm RX.
@@ -77,8 +79,15 @@ Config is in the main **MENU**, right after Mode: **ApOwn, ApDst,
 ApPath, ApLvl, ApTwst, ApNum, ApMsg**. Value items work like any
 menu setting (MENU, UP/DOWN, MENU). Text items (ApOwn/ApDst/ApMsg):
 MENU, MENU opens the multi-tap editor; MENU saves, EXIT cancels.
-PTT on the main screen sends. Inbox is the last message received,
-shown on the bottom line, RAM only.
+PTT on the main screen sends. Inbox holds the last 16 messages
+(RAM only), newest shown on the bottom line. **Key 6** (empty
+frequency input) opens the inbox list in the bottom lines:
+`03/16 VA3EFZ-7` plus the message text; UP = newer, DOWN =
+older, EXIT/6 back. Opening the list marks all read; if all
+16 slots are unread, a new numbered message gets `rejNN`
+(not stored, no alert) like the K1/D75, unnumbered is ignored;
+otherwise the oldest read message is overwritten. A duplicate
+copy is acked again without alert or a second slot.
 
 - Own/Dest edit as one `CALL-SSID` line (key 1 types `-`; no dash or
   `-0` is SSID 0; SSID 0-15). Invalid input keeps the editor open and
@@ -180,7 +189,10 @@ traded, they only showed NA) are gone from the menu list.
 ## Limitations
 
 - No voice/dual-watch/scan/VOX/power-save while in APRS mode.
-- Inbox is one message, RAM only.
+- Inbox is 16 messages, RAM only (empty at boot).
+- No AM/USB modes; no contrast menu, wide RX, squelch-sensitive
+  option, or DTMF live decoder (traded for the inbox; AM/USB
+  removal alone freed only ~90 B of the ~730 B it cost).
 - Message text max 54 chars (K1: 67; EEPROM holes are the cap).
 - Replies with non-2-digit message numbers display but are not
   auto-acked (same as K1).

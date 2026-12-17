@@ -988,6 +988,14 @@ void MAIN_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 //      Key = KEY_SIDE2;      // what's this doing ???
 //  }
 
+#ifdef ENABLE_APRS_MSG
+    /* APRS inbox: plain 6 (empty freq input) opens list;
+     * UP/DOWN/EXIT consumed only while list open. */
+    if (bKeyPressed && !bKeyHeld && !gWasFKeyPressed &&
+        (Key != KEY_6 || !gInputBoxIndex) &&
+        APP_AprsInboxKey(Key))
+        return;
+#endif
     switch (Key) {
 #ifdef ENABLE_FEAT_F4HWN
         case KEY_SIDE1:

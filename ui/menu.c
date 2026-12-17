@@ -137,7 +137,7 @@ const t_menu_item MenuList[] =
     {"D Decd",      MENU_D_DCD         },
     {"D List",      MENU_D_LIST        },
 #endif
-    {"D Live",      MENU_D_LIVE_DEC    }, // live DTMF decoder
+    /* D Live removed: traded for APRS inbox */
 #ifndef ENABLE_FEAT_F4HWN
     #ifdef ENABLE_AM_FIX
         {"AM Fix",      MENU_AM_FIX        },
@@ -769,8 +769,8 @@ void UI_DisplayMenu(void)
             //    BACKLIGHT_SetBrightness(4);
             break;
 
-        case MENU_AM:
-            strcpy(String, gModulationStr[gSubMenuSelection]);
+        case MENU_AM:   /* 0=FM 1=APRS */
+            strcpy(String, gSubMenuSelection ? "APRS" : "FM");
             break;
 #ifdef ENABLE_APRS_MSG
         case MENU_AP_OWN:

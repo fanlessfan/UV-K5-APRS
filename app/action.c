@@ -292,29 +292,20 @@ void ACTION_Scan(bool bRestart)
 
 void ACTION_SwitchDemodul(void)
 {
+    /* AM/USB removed: cycle FM <-> APRS only. */
     gRequestSaveChannel = 1;
-
-    {
 #ifdef ENABLE_APRS_MSG
-        unsigned prev = gTxVfo->Modulation;
-#endif
-        gTxVfo->Modulation++;
-        if(gTxVfo->Modulation == MODULATION_UKNOWN)
-            gTxVfo->Modulation = MODULATION_FM;
-#ifdef ENABLE_APRS_MSG
-        if (gTxVfo->Modulation == MODULATION_APRS)
-            APP_RequestAprsMsg(prev);
-        else if (prev == MODULATION_APRS) {
-            /* Cycle out of APRS: exit restores the RF snapshot and
-             * pre-APRS mode; re-apply the cycled-to mode (FM). */
-            ModulationMode_t next = gTxVfo->Modulation;
-            APP_AprsExit();
-            gTxVfo->Modulation = next;
-        }
-#endif
+    if (gTxVfo->Modulation == MODULATION_APRS) {
+        APP_AprsExit();            /* restores FM */
+        gTxVfo->Modulation = MODULATION_FM;
+    } else {
+        APP_RequestAprsMsg(MODULATION_FM);
+        gTxVfo->Modulation = MODULATION_APRS;
     }
+#else
+    gTxVfo->Modulation = MODULATION_FM;
+#endif
 }
-
 
 void ACTION_Handle(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {

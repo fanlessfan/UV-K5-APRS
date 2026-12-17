@@ -220,7 +220,7 @@ static uint8_t am_persist_encode(uint8_t prev)  /* prev: FM/AM/USB */
 static bool am_persist_decode(uint8_t v, uint8_t *prev)
 {
     if (v < 0xA0u || v > 0xA2u) return false;
-    *prev = (uint8_t)(v & 3u);
+    *prev = 0;   /* FM; AM/USB prev modes removed */
     return true;
 }
 
@@ -509,10 +509,25 @@ typedef struct {
     uint8_t num;        /* ack/rej number, or message {NN (0 = unnumbered) */
 } am_rx_t;
 
-/* One-byte hash of a received message (sender, SSID, number, text):
- * a retransmit/digipeater copy hashes the same and is not new, so
- * it does not beep again. A collision can only suppress a beep,
- * never inbox or auto-ack. Same scheme as K1 APRS MSG v1.1. */
+/* Multi-message inbox ring (RAM only), newest first by index.
+ * Unread rule like K1/D75: viewing the list marks all read; if
+ * the ring is full and the oldest slot is still unread, a new
+ * numbered message is rejected (rejNN, not stored, no alert)
+ * and an unnumbered one silently ignored. Otherwise the oldest
+ * (read) slot is overwritten. Duplicate = same sender SSID +
+ * number + one-byte text hash (collision can only ack instead
+ * of store, never lose a stored message). */
+#define AM_INBOX_N 16u   /* power of two: mask, no division */
+enum { AM_IN_DUP = 0, AM_IN_STORED, AM_IN_REJ, AM_IN_IGNORE };
+typedef struct {
+    char    text[AM_MSG_MAX + 1u];   /* NUL-terminated for row draw */
+    char    from[AM_CALL_MAX];
+    uint8_t len, fromLen, ssid, num, hash, unread;
+} am_inbox_msg_t;
+typedef struct {
+    am_inbox_msg_t m[AM_INBOX_N];
+    uint8_t head, count;   /* head = next slot to write */
+} am_inbox_t;
 static uint8_t am_msg_hash(const am_rx_t *r)
 {
     uint8_t h = (uint8_t)(r->srcSsid + r->num + r->textLen + r->srcLen);
@@ -520,13 +535,34 @@ static uint8_t am_msg_hash(const am_rx_t *r)
     for (uint8_t i = 0; i < r->textLen; i++) h = (uint8_t)(h + r->text[i]);
     return h;
 }
-
-/* Beep trigger: new message only. Empty inbox (initial state,
- * inboxFromLen 0) is always new, whatever the hash. */
-static bool am_beep_is_new(uint8_t hash, uint8_t inboxHash,
-                           uint8_t inboxFromLen)
+static const am_inbox_msg_t *am_inbox_at(const am_inbox_t *b, uint8_t idx)
 {
-    return !inboxFromLen || hash != inboxHash;
+    return &b->m[(b->head - 1u - idx) & (AM_INBOX_N - 1u)];
+}
+static uint8_t am_inbox_push(am_inbox_t *b, const am_rx_t *r)
+{
+    uint8_t h = am_msg_hash(r);
+    for (uint8_t i = 0; i < b->count; i++) {
+        const am_inbox_msg_t *e = am_inbox_at(b, i);
+        if (e->hash == h && e->num == r->num && e->ssid == r->srcSsid)
+            return AM_IN_DUP;
+    }
+    if (b->count == AM_INBOX_N &&
+        am_inbox_at(b, AM_INBOX_N - 1u)->unread)
+        return r->num ? AM_IN_REJ : AM_IN_IGNORE;
+    am_inbox_msg_t *e = &b->m[b->head];
+    memcpy(e->text, r->text, r->textLen);
+    e->text[r->textLen] = 0;
+    memcpy(e->from, r->src, r->srcLen);
+    e->len = r->textLen; e->fromLen = r->srcLen;
+    e->ssid = r->srcSsid; e->num = r->num; e->hash = h; e->unread = 1;
+    b->head = (uint8_t)((b->head + 1u) & (AM_INBOX_N - 1u));
+    if (b->count < AM_INBOX_N) b->count++;
+    return AM_IN_STORED;
+}
+static void am_inbox_mark_read(am_inbox_t *b)
+{
+    for (uint8_t i = 0; i < AM_INBOX_N; i++) b->m[i].unread = 0;
 }
 
 static bool am_addressee_is_us(const am_profile_t *p, const uint8_t *a)
@@ -995,9 +1031,9 @@ typedef struct {
     uint8_t      screen, item, ackState, txCount, ackNum;
     uint8_t      sentLen;
     uint8_t      sentFrm[AM_FRAME_MAX];
-    char         inbox[AM_MSG_MAX];
-    char         inboxFrom[AM_CALL_MAX];
-    uint8_t      inboxLen, inboxFromLen, inboxSsid, inboxHash;
+    am_inbox_t   inbox;
+    uint8_t      inboxSel;
+    bool         inboxView;
     char         ackTo[AM_CALL_MAX];
     uint8_t      ackToLen, ackToSsid, ackPendNum, ackedNum;
     uint32_t     retryAt, giveUpAt, ackAt, sendReqAt, ackedAt, blankUntil;
@@ -1075,16 +1111,17 @@ static void am_draw(am_state_t *s)
         am_line(6, s->note[0] ? s->note : "MENU save EXIT no");
 #ifdef APRSMSG_DIAG
     } else if (s->screen == AM_SCR_INBOX) {
-        char *o = am_put(buf, s->inboxFromLen ? "From " : "No message");
-        if (s->inboxFromLen)
-            o = am_put_call(o, s->inboxFrom, s->inboxFromLen, s->inboxSsid);
+        const am_inbox_msg_t *e = s->inbox.count ?
+            am_inbox_at(&s->inbox, 0) : NULL;
+        char *o = am_put(buf, e ? "From " : "No message");
+        if (e) o = am_put_call(o, e->from, e->fromLen, e->ssid);
         *o = 0;
         am_line(0, buf);
         for (uint8_t r = 0; r < 3u; r++) {
             char row[19];
             uint8_t at = (uint8_t)(r * 18u), n = 0;
-            while (n < 18u && at + n < s->inboxLen) {
-                row[n] = s->inbox[at + n];
+            while (e && n < 18u && at + n < e->len) {
+                row[n] = e->text[at + n];
                 n++;
             }
             row[n] = 0;
@@ -1362,14 +1399,11 @@ static void am_on_rx(am_state_t *s, const am_rx_t *r)
         return;
     }
     if (r->kind != AM_RX_MSG) return;
-    uint8_t h = am_msg_hash(r);
-    bool dup = !am_beep_is_new(h, s->inboxHash, s->inboxFromLen);
-    s->inboxHash = h;
-    memcpy(s->inbox, r->text, r->textLen);
-    s->inboxLen = r->textLen;
-    memcpy(s->inboxFrom, r->src, r->srcLen);
-    s->inboxFromLen = r->srcLen;
-    s->inboxSsid = r->srcSsid;
+    uint8_t in = am_inbox_push(&s->inbox, r);
+    bool dup = in != AM_IN_STORED;
+    if (in == AM_IN_IGNORE) return;   /* full+unread, unnumbered */
+    if (!dup && s->inboxView)
+        am_inbox_mark_read(&s->inbox);   /* looking at list = read */
     s->dirty = true;
 #ifndef APRSMSG_DIAG
     if (!dup) {
@@ -1380,8 +1414,10 @@ static void am_on_rx(am_state_t *s, const am_rx_t *r)
          * runs from the 500 ms timeslice, so auto-ack timing and
          * RX are not blocked here. */
 #ifdef ENABLE_FMRADIO
-        if (gFmRadioMode && gScreenToDisplay == DISPLAY_FM)
+        if (gFmRadioMode && gScreenToDisplay == DISPLAY_FM) {
             GUI_SelectNextDisplay(DISPLAY_MAIN);
+            s->inboxView = false;
+        }
 #endif
 #ifdef ENABLE_FEAT_F4HWN
         if (gSetting_set_eot > 0) {
@@ -1402,7 +1438,8 @@ static void am_on_rx(am_state_t *s, const am_rx_t *r)
     memcpy(s->ackTo, r->src, r->srcLen);
     s->ackToLen = r->srcLen;
     s->ackToSsid = r->srcSsid;
-    s->ackPendNum = r->num;
+    s->ackPendNum = (uint8_t)(r->num |
+        (in == AM_IN_REJ ? 0x80u : 0u));   /* rejNN when full+unread */
     uint32_t at = now + AM_ACK_DELAY_MS;
     if (s->ackedAt && (int32_t)(at - s->ackedAt) < (int32_t)AM_ACK_RATE_MS)
         at = s->ackedAt + AM_ACK_RATE_MS;
@@ -1427,7 +1464,8 @@ static void am_house(am_state_t *s, bool busy)
         s->ackAt = 0;
         if (fresh && am_profile_complete(&s->p) && am_tx_allowed()) {
             char ack[6] = "ack";
-            am_put2(ack + 3, s->ackPendNum);
+            if (s->ackPendNum & 0x80u) memcpy(ack, "rej", 3);
+            am_put2(ack + 3, (uint8_t)(s->ackPendNum & 0x7Fu));
             uint8_t frame[AM_FRAME_MAX];
             uint8_t n = am_build_frame(&s->p, s->ackTo, s->ackToLen,
                                        s->ackToSsid, ack, 5, 0, frame);
@@ -1436,7 +1474,7 @@ static void am_house(am_state_t *s, bool busy)
 #else
             if (am_transmit(&s->p, frame, n)) {
 #endif
-                s->ackedNum = s->ackPendNum;
+                s->ackedNum = (uint8_t)(s->ackPendNum & 0x7Fu);
                 s->ackedAt = am_now_ms();
             }
             am_rx_arm();
@@ -1915,6 +1953,29 @@ void APP_AprsDrawSignal(void)
     am_draw_signal();
 }
 
+/* Key 6 opens inbox list (bottom pages), UP/DOWN scroll,
+ * EXIT/6 closes. Returns true when consumed. Opening marks
+ * all read (unread/full rej rule). */
+bool APP_AprsInboxKey(unsigned key)
+{
+    if (!am_active) return false;
+    am_ensure_loaded();
+    am_state_t *s = &am_s;
+    if (!s->inboxView) {
+        if (key != KEY_6) return false;
+        s->inboxView = true;
+        s->inboxSel = 0;
+        am_inbox_mark_read(&s->inbox);
+    } else if (key == KEY_EXIT || key == KEY_6) {
+        s->inboxView = false;
+    } else if (key == KEY_UP || key == KEY_DOWN) {
+        int sel = s->inboxSel + (key == KEY_DOWN ? 1 : -1);
+        if (sel >= 0 && sel < s->inbox.count) s->inboxSel = (uint8_t)sel;
+    } else return false;
+    am_redraw();
+    return true;
+}
+
 /* Main-screen bottom, pages 3-6 (page 3 is the empty centre band
  * in main-only layout; FRAME_LINES is 7, there is no page 7):
  * own>dest / inbox-or-message / path+status / signal. Pages
@@ -1927,10 +1988,34 @@ void APP_AprsDrawBottom(void)
     am_state_t *s = &am_s;
     char buf[24];
     memset(gFrameBuffer[3], 0, 3u * sizeof(gFrameBuffer[3]));
+    if (s->inboxView) {
+        /* Inbox list, one message: "03/16 VA3EFZ-7" + text rows
+         * ('~' = continues). UP newer, DOWN older, EXIT/6 back. */
+        if (!s->inbox.count) {
+            am_line(3, "Inbox empty");
+            memset(gFrameBuffer[6], 0, sizeof(gFrameBuffer[6]));
+            return;
+        }
+        if (s->inboxSel >= s->inbox.count)
+            s->inboxSel = (uint8_t)(s->inbox.count - 1u);
+        const am_inbox_msg_t *e = am_inbox_at(&s->inbox, s->inboxSel);
+        char *o = am_put2(buf, (uint8_t)(s->inboxSel + 1u));
+        *o++ = '/';
+        o = am_put2(o, s->inbox.count);
+        *o++ = ' ';
+        *am_put_call(o, e->from, e->fromLen, e->ssid) = 0;
+        am_line(3, buf);
+        am_line(4, e->text);
+        am_line(5, e->len > 18u ? e->text + 18 : "");
+        am_line(6, e->len > 36u ? e->text + 36 : "");
+        return;
+    }
+    const am_inbox_msg_t *e = s->inbox.count ?
+        am_inbox_at(&s->inbox, 0) : NULL;
     am_line(3, am_format_own_dst(buf, &s->p));
-    am_line(4, am_format_msg_line(buf, s->inboxFrom, s->inboxFromLen,
-                                  s->inboxSsid, s->inbox, s->inboxLen,
-                                  s->p.msg, s->p.msgLen));
+    am_line(4, am_format_msg_line(buf, e ? e->from : "", e ? e->fromLen : 0,
+                                  e ? e->ssid : 0, e ? e->text : "",
+                                  e ? e->len : 0, s->p.msg, s->p.msgLen));
     if (s->note[0])
         am_line(5, s->note);
     else

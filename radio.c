@@ -45,8 +45,8 @@ VfoState_t     VfoState[2];
 
 const char gModulationStr[MODULATION_UKNOWN][5] = {
     [MODULATION_FM]="FM",
-    [MODULATION_AM]="AM",
-    [MODULATION_USB]="USB",
+    [MODULATION_AM]="",   /* AM/USB removed: stored values map to FM */
+    [MODULATION_USB]="",
 #ifdef ENABLE_APRS_MSG
     [MODULATION_APRS]="APRS",
 #endif
@@ -152,10 +152,7 @@ void RADIO_InitInfo(VFO_Info_t *pInfo, const uint8_t ChannelSave, const uint32_t
     pInfo->pTX                      = &pInfo->freq_config_TX;
     pInfo->Compander                = 0;  // off
 
-    if (ChannelSave == (FREQ_CHANNEL_FIRST + BAND2_108MHz))
-        pInfo->Modulation = MODULATION_AM;
-    else
-        pInfo->Modulation = MODULATION_FM;
+    pInfo->Modulation = MODULATION_FM;   /* AM removed (was airband) */
 
     RADIO_ConfigureSquelchAndOutputPower(pInfo);
 }
@@ -264,11 +261,7 @@ void RADIO_ConfigureChannel(const unsigned int VFO, const unsigned int configure
             tmp = 0;
         pVfo->TX_OFFSET_FREQUENCY_DIRECTION = tmp;
         tmp = data[3] >> 4;
-        if (tmp >= MODULATION_UKNOWN
-#ifdef ENABLE_APRS_MSG
-            || tmp == MODULATION_APRS
-#endif
-           )
+        if (tmp != MODULATION_FM)   /* AM/USB/APRS/unknown stored -> FM */
             tmp = MODULATION_FM;
         pVfo->Modulation = tmp;
 
@@ -870,7 +863,7 @@ void RADIO_SetupRegisters(bool switchToForeground)
     BK4819_EnableDTMF();
     InterruptMask |= BK4819_REG_3F_DTMF_5TONE_FOUND;
 
-    RADIO_SetupAGC(gRxVfo->Modulation == MODULATION_AM, false);
+    RADIO_SetupAGC(false, false);   /* AM removed */
 
     // enable/disable BK4819 selected interrupts
     BK4819_WriteRegister(BK4819_REG_3F, InterruptMask);
@@ -999,64 +992,25 @@ void RADIO_SetTxParameters(void)
 
 void RADIO_SetModulation(ModulationMode_t modulation)
 {
-    BK4819_AF_Type_t mod;
-    switch(modulation) {
-        default:
-        case MODULATION_FM:
-            mod = BK4819_AF_FM;
-            break;
-        case MODULATION_AM:
-            mod = BK4819_AF_AM;
-            break;
-        case MODULATION_USB:
-            mod = BK4819_AF_BASEBAND2;
-            break;
-
-#ifdef ENABLE_BYP_RAW_DEMODULATORS
-        case MODULATION_BYP:
-            mod = BK4819_AF_UNKNOWN3;
-            break;
-        case MODULATION_RAW:
-            mod = BK4819_AF_BASEBAND1;
-            break;
-#endif
-    }
-
-    BK4819_SetAF(mod);
-
+    /* AM/USB removed: FM demod only (APRS also runs FM AF). */
+    BK4819_SetAF(BK4819_AF_FM);
     BK4819_SetRegValue(afDacGainRegSpec, 0xF);
-    BK4819_WriteRegister(BK4819_REG_3D, modulation == MODULATION_USB ? 0 : 0x2AAB);
+    BK4819_WriteRegister(BK4819_REG_3D, 0x2AAB);
     BK4819_SetRegValue(afcDisableRegSpec, modulation != MODULATION_FM);
-
-    RADIO_SetupAGC(modulation == MODULATION_AM, false);
+    RADIO_SetupAGC(false, false);
 }
 
 void RADIO_SetupAGC(bool listeningAM, bool disable)
 {
+    /* AM removed: listeningAM kept for callers (spectrum), ignored. */
     static uint8_t lastSettings;
-    uint8_t newSettings = (listeningAM << 1) | disable;
+    uint8_t newSettings = (uint8_t)disable;
+    (void)listeningAM;
     if(lastSettings == newSettings)
         return;
     lastSettings = newSettings;
-
-
-    if(!listeningAM) { // if not actively listening AM we don't need any AM specific regulation
-        BK4819_SetAGC(!disable);
-        BK4819_InitAGC(false);
-    }
-    else {
-#ifdef ENABLE_AM_FIX
-        if(gSetting_AM_fix) { // if AM fix active lock AGC so AM-fix can do it's job
-            BK4819_SetAGC(0);
-            AM_fix_enable(!disable);
-        }
-        else
-#endif
-        {
-            BK4819_SetAGC(!disable);
-            BK4819_InitAGC(true);
-        }
-    }
+    BK4819_SetAGC(!disable);
+    BK4819_InitAGC(false);
 }
 
 void RADIO_SetVfoState(VfoState_t State)

@@ -265,9 +265,8 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             //*pMin = 0;
             *pMax = ARRAY_SIZE(gSubMenu_OFF_ON) - 1;
             break;
-        case MENU_AM:
-            //*pMin = 0;
-            *pMax = ARRAY_SIZE(gModulationStr) - 1;
+        case MENU_AM:   /* Mode: FM/APRS only (AM/USB removed) */
+            *pMax = 1;
             break;
 #ifdef ENABLE_APRS_MSG
         case MENU_AP_PATH:
@@ -783,16 +782,6 @@ void MENU_AcceptSetting(void)
             return;
 #endif
 
-        case MENU_D_LIVE_DEC:
-            gSetting_live_DTMF_decoder = gSubMenuSelection;
-            gDTMF_RX_live_timeout = 0;
-            memset(gDTMF_RX_live, 0, sizeof(gDTMF_RX_live));
-            if (!gSetting_live_DTMF_decoder)
-                BK4819_DisableDTMF();
-            gFlagReconfigureVfos     = true;
-            gUpdateStatus            = true;
-            break;
-
 #ifdef ENABLE_DTMF_CALLING
         case MENU_D_LIST:
             gDTMF_chosen_contact = gSubMenuSelection - 1;
@@ -816,7 +805,7 @@ void MENU_AcceptSetting(void)
 
         case MENU_AM:
 #ifdef ENABLE_APRS_MSG
-            if (gSubMenuSelection == MODULATION_APRS) {
+            if (gSubMenuSelection == 1) {   /* APRS */
                 APP_RequestAprsMsg(gTxVfo->Modulation);
                 gTxVfo->Modulation = MODULATION_APRS;
                 gRequestDisplayScreen = DISPLAY_MAIN;
@@ -825,7 +814,7 @@ void MENU_AcceptSetting(void)
             if (APP_AprsActive())
                 APP_AprsExit();
 #endif
-            gTxVfo->Modulation     = gSubMenuSelection;
+            gTxVfo->Modulation     = MODULATION_FM;
             gRequestSaveChannel = 1;
             return;
 #ifdef ENABLE_APRS_MSG
@@ -1319,7 +1308,7 @@ void MENU_ShowCurrentSetting(void)
             break;
 
         case MENU_AM:
-            gSubMenuSelection = gTxVfo->Modulation;
+            gSubMenuSelection = gTxVfo->Modulation == MODULATION_APRS;
             break;
 #ifdef ENABLE_APRS_MSG
         case MENU_AP_OWN:

@@ -148,7 +148,7 @@ enum BacklightOnRxTx_t gSetting_backlight_on_tx_rx;
 #ifdef ENABLE_AUDIO_BAR
     bool          gSetting_mic_bar;
 #endif
-bool              gSetting_live_DTMF_decoder;
+const bool        gSetting_live_DTMF_decoder = false; /* DTMF live decoder traded for APRS inbox */
 uint8_t           gSetting_battery_text;
 
 bool              gMonitor = false;           // true opens the squelch
