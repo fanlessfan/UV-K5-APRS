@@ -27,7 +27,9 @@ channel to VFO (F+1) compiled out for reboot persistence
   clears the persistence. F+0 does not open APRS; in APRS mode it
   opens broadcast FM (below).
 - The **main screen stays**: top = TX VFO frequency/icons as in FM,
-  mode indicator reads **AP**, and the four lines below (pages
+  mode indicator reads **AP** (while receiving, the antenna/bars
+  icon replaces it, as FM replaces its indicator), and the four
+  lines below (pages
   3-6) show `Own>Dest`, inbox `From:text` (or the outgoing
   message), path + status (`DIRECT PTT` ready /
   `DIRECT wait07 1/4` / `DIRECT ACK 07` / `DIRECT no ack 07`;

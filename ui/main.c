@@ -442,16 +442,21 @@ void DisplayRSSIBar(const bool now)
         DrawSmallAntennaAndBars(pLine, Level);
 #ifdef ENABLE_APRS_MSG
     /* The memset above erases the mode indicator, which shares
-     * this line: redraw AP every update, right of the bars while
-     * squelch is open. Same font and position as the full main
-     * draw for the current GUI setting (SetGUI on: small font,
-     * line 2, x2 idle; off: smallest, y17, x3 idle), so AP does
-     * not flicker between sizes. */
+     * this line. Like FM (whose indicator the icon replaces),
+     * AP is drawn only while squelch is closed; while receiving,
+     * the antenna/bars occupy the spot alone. Drawing AP right
+     * of the bars (x24) left a second AP behind: the 23-byte
+     * memset never cleared x24, so it survived squelch closing
+     * next to the idle AP at x2 (Fei screenshot f5664d2).
+     * Same font/position as the full main draw per GUI setting
+     * (on: small font line 2 x2; off: smallest y17 x3). */
     if (APP_AprsActive()) {
-        if (gSetting_set_gui)
-            UI_PrintStringSmallNormal("AP", g_SquelchLost ? 24 : 2, 0, 2);
-        else
-            GUI_DisplaySmallest("AP", g_SquelchLost ? 24 : 3, 17, false, true);
+        if (!g_SquelchLost) {
+            if (gSetting_set_gui)
+                UI_PrintStringSmallNormal("AP", 2, 0, 2);
+            else
+                GUI_DisplaySmallest("AP", 3, 17, false, true);
+        }
         /* Page 6 signal line, same 500 ms cadence as the FM
          * antenna/bars above; the BlitFullScreen below (now)
          * puts it on screen, and squelch closing clears it on
@@ -1220,11 +1225,11 @@ void UI_DisplayMain(void)
         {
             UI_PrintStringSmallNormal(s, LCD_WIDTH + 22, 0, line + 1);
 #ifdef ENABLE_APRS_MSG
-            /* APRS: same AP position as the periodic icon redraw
-             * (x2 idle, x24 right of the bars while squelch open;
-             * LCD_WIDTH+2 wraps into line+2 x2). */
-            UI_PrintStringSmallNormal(t, LCD_WIDTH +
-                ((APP_AprsActive() && g_SquelchLost) ? 24 : 2), 0, line + 1);
+            /* APRS: AP only while squelch closed, icon replaces
+             * it while receiving (as FM), matching the periodic
+             * redraw; LCD_WIDTH+2 wraps into line+2 x2. */
+            if (!(APP_AprsActive() && g_SquelchLost))
+                UI_PrintStringSmallNormal(t, LCD_WIDTH + 2, 0, line + 1);
 #else
             UI_PrintStringSmallNormal(t, LCD_WIDTH + 2, 0, line + 1);
 #endif
@@ -1253,12 +1258,14 @@ void UI_DisplayMain(void)
                 GUI_DisplaySmallest(s, 58, line == 0 ? 17 : 49, false, true);
             }
 
-            if ((t != NULL) && (t[0] != '\0')) {
+            if ((t != NULL) && (t[0] != '\0')
 #ifdef ENABLE_APRS_MSG
-                /* Signal icon occupies x0-22 on this line while
-                 * squelch is open; shift AP right of it then. */
-                const uint8_t tx = (APP_AprsActive() && g_SquelchLost) ? 24 : 3;
-                GUI_DisplaySmallest(t, tx, line == 0 ? 17 : 49, false, true);
+                /* APRS receiving: icon replaces AP, as FM. */
+                && !(APP_AprsActive() && g_SquelchLost)
+#endif
+               ) {
+#ifdef ENABLE_APRS_MSG
+                GUI_DisplaySmallest(t, 3, line == 0 ? 17 : 49, false, true);
 #else
                 GUI_DisplaySmallest(t, 3, line == 0 ? 17 : 49, false, true);
 #endif
