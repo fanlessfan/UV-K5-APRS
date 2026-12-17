@@ -297,6 +297,16 @@ int main(void)
 
     }
 
+    /* Modal key edge: entry key still down is not a fresh press
+     * (767d59b * opened then instantly closed the inbox); release
+     * then press again is. Keys: STAR=14-ish, INVALID=last; use
+     * arbitrary distinct codes, helper is code-agnostic. */
+    CHECK(!am_key_press_edge(14, 14, 99));   /* opening * held */
+    CHECK(!am_key_press_edge(14, 99, 99));   /* released */
+    CHECK(am_key_press_edge(99, 14, 99));    /* * pressed again */
+    CHECK(am_key_press_edge(99, 10, 99));    /* other key */
+    CHECK(!am_key_press_edge(10, 10, 99));   /* held repeat no edge */
+
     printf("aprsmsg host tests: %d checks passed\n", checks);
     return 0;
 }

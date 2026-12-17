@@ -111,6 +111,18 @@
 #define AM_ACK_DEDUP_MS  60000u
 #define AM_ACK_RATE_MS   10000u
 
+/* Fresh key press edge for the modal loops. The loop must seed
+ * `held` with the key still physically down on entry (the * that
+ * opened the inbox, MENU/# that opened compose): the press event
+ * fires on debounce while the finger is still down, and the modal
+ * starts ~10 ms later, so an unseeded held=INVALID reads that same
+ * press as new -- in the inbox * is also exit, so it closed
+ * instantly and looked like * did nothing (767d59b). */
+static bool am_key_press_edge(unsigned held, unsigned key, unsigned invalid)
+{
+    return key != held && key != invalid;
+}
+
 typedef struct {
     char     own[AM_CALL_MAX];
     char     dst[AM_CALL_MAX];
@@ -2028,7 +2040,8 @@ static void am_editor_loop(am_state_t *s)
     s->running = true;
     BACKLIGHT_TurnOn();
     am_draw(s);
-    KEY_Code_t held = KEY_INVALID;
+    /* Seed with entry key still down (MENU/#): not a fresh press. */
+    KEY_Code_t held = KEYBOARD_Poll();
     bool wasBackground = am_background;
     am_background = false;   /* main loop blocked: poll REG_02 here */
     while (s->running && s->screen == AM_SCR_EDIT) {
@@ -2121,7 +2134,9 @@ static void am_run_inbox(void)
     s->dirty = true;
     BACKLIGHT_TurnOn();
     am_draw(s);
-    KEY_Code_t held = KEY_INVALID;
+    /* Seed with the opening * still down: * is also exit here, an
+     * unseeded held closed the inbox on its first poll. */
+    KEY_Code_t held = KEYBOARD_Poll();
     uint32_t heldAt = 0;
     bool wasBackground = am_background;
     am_background = false;
@@ -2129,7 +2144,7 @@ static void am_run_inbox(void)
         if (am_active) am_step(false);
         KEY_Code_t key = KEYBOARD_Poll();
         uint32_t now = am_now_ms();
-        bool act = key != held && key != KEY_INVALID;
+        bool act = am_key_press_edge(held, key, KEY_INVALID);
         if (!act && (key == KEY_UP || key == KEY_DOWN) &&
             (int32_t)(now - heldAt) >= 250) {
             act = true;   /* held scroll repeat */
