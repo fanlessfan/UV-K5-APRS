@@ -1907,11 +1907,19 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         }
     }
     else if (gPttWasReleased) {
-        if (bKeyHeld)
-            bFlag = true;
-        if (!bKeyPressed) {
-            bFlag           = true;
+        /* Side keys exempt: MENU_Key_EXIT sets gPttWasReleased, so
+         * the first side-key press after leaving the menu (e.g.
+         * F1Long flashlight just assigned there) was swallowed
+         * whole -- held event skipped, release cleared the flag. */
+        if (Key == KEY_SIDE1 || Key == KEY_SIDE2)
             gPttWasReleased = false;
+        else {
+            if (bKeyHeld)
+                bFlag = true;
+            if (!bKeyPressed) {
+                bFlag           = true;
+                gPttWasReleased = false;
+            }
         }
     }
 
