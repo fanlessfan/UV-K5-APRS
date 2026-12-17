@@ -1234,7 +1234,12 @@ void UI_DisplayMain(void)
             UI_PrintStringSmallNormal(t, LCD_WIDTH + 2, 0, line + 1);
 #endif
 
-            if (isMainOnly() && !gDTMF_InputMode)
+            /* APRS owns page 6 (signal/inbox line): no step size */
+            if (isMainOnly() && !gDTMF_InputMode
+#ifdef ENABLE_APRS_MSG
+                && !APP_AprsActive()
+#endif
+               )
             {
                 if(shift == 0)
                 {
@@ -1271,6 +1276,9 @@ void UI_DisplayMain(void)
 #endif
             }
 
+#ifdef ENABLE_APRS_MSG
+            if (!APP_AprsActive())
+#endif
             GUI_DisplaySmallest(String, 68 + shift, line == 0 ? 17 : 49, false, true);
 
             //sprintf(String, "%d.%02u", vfoInfo->StepFrequency / 100, vfoInfo->StepFrequency % 100);

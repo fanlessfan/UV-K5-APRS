@@ -989,18 +989,14 @@ void MAIN_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 //  }
 
 #ifdef ENABLE_APRS_MSG
-    /* APRS inbox: plain 6 always toggles list, never a freq
-     * digit; mid-entry it cancels the partial entry (digits
-     * already applied live stay). UP/DOWN/EXIT consumed only
-     * while list open. */
-    if (bKeyPressed && !bKeyHeld && !gWasFKeyPressed &&
-        APP_AprsInboxKey(Key)) {
-        if (Key == KEY_6) {
-            gInputBoxIndex     = 0;
-            gKeyInputCountdown = 0;
-        }
+    /* APRS inbox: * toggles list (stock * is DTMF-input/scan,
+     * already inhibited in APRS); digits incl. 6 stay frequency
+     * entry as in FM. UP/DOWN (held repeats too) and EXIT are
+     * consumed only while the list is open. */
+    if (bKeyPressed && !gWasFKeyPressed &&
+        (!bKeyHeld || Key == KEY_UP || Key == KEY_DOWN) &&
+        APP_AprsInboxKey(Key))
         return;
-    }
 #endif
     switch (Key) {
 #ifdef ENABLE_FEAT_F4HWN

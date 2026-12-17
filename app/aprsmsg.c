@@ -1249,7 +1249,7 @@ static void am_draw(am_state_t *s)
                 o = am_put(o, s->ackState == AM_ACK_OK ? "ACK " :
                               s->ackState == AM_ACK_REJ ? "REJ " : "no ack ");
                 o = am_put2(o, s->ackNum);
-            } else o = am_put(o, "PTT send 6 inbox");
+            } else o = am_put(o, "PTT send * inbox");
             *o = 0;
             am_line(6, buf);
         }
@@ -1937,11 +1937,14 @@ static void am_draw_signal(void)
 }
 void APP_AprsDrawSignal(void)
 {
+    am_ensure_loaded();
+    if (am_s.inboxView)
+        return;   /* page 6 is inbox text while list open */
     am_draw_signal();
 }
 
-/* Key 6 opens inbox list (bottom pages), UP/DOWN scroll,
- * EXIT/6 closes. Returns true when consumed. Opening marks
+/* * toggles inbox list (bottom pages), UP/DOWN scroll,
+ * EXIT closes. Returns true when consumed. Opening marks
  * all read (unread/full rej rule). */
 bool APP_AprsInboxKey(unsigned key)
 {
@@ -1949,11 +1952,11 @@ bool APP_AprsInboxKey(unsigned key)
     am_ensure_loaded();
     am_state_t *s = &am_s;
     if (!s->inboxView) {
-        if (key != KEY_6) return false;
+        if (key != KEY_STAR) return false;
         s->inboxView = true;
         s->inboxSel = 0;
         am_inbox_mark_read(&s->inbox);
-    } else if (key == KEY_EXIT || key == KEY_6) {
+    } else if (key == KEY_EXIT || key == KEY_STAR) {
         s->inboxView = false;
     } else if (key == KEY_UP || key == KEY_DOWN) {
         int sel = s->inboxSel + (key == KEY_DOWN ? 1 : -1);
@@ -1977,10 +1980,12 @@ void APP_AprsDrawBottom(void)
     memset(gFrameBuffer[3], 0, 3u * sizeof(gFrameBuffer[3]));
     if (s->inboxView) {
         /* Inbox list, one message: "03/16 VA3EFZ-7" + text rows
-         * ('~' = continues). UP newer, DOWN older, EXIT/6 back. */
+         * ('~' = continues). UP newer, DOWN older, EXIT/star back.
+         * Page 6 cleared too: VFO draw puts step size there and
+         * am_line only overwrites its own string width. */
+        memset(gFrameBuffer[6], 0, sizeof(gFrameBuffer[6]));
         if (!s->inbox.count) {
             am_line(3, "Inbox empty");
-            memset(gFrameBuffer[6], 0, sizeof(gFrameBuffer[6]));
             return;
         }
         if (s->inboxSel >= s->inbox.count)
