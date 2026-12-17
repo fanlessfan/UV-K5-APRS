@@ -298,7 +298,7 @@ else
 endif
 
 ifeq ($(ENABLE_EXPERIMENTAL_CLFAGS),1)
-	CFLAGS += -funroll-loops -ffat-lto-objects
+	CFLAGS += -funroll-loops -ffat-lto-objects -fmerge-all-constants
 endif
 
 ifeq ($(ENABLE_LTO),1)
