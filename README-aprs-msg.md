@@ -200,12 +200,12 @@ is unchanged.
 **Flashlight restored 2026-12-17** (white LED, its own GPIO, no
 conflict with the red/green APRS LEDs): assign FLASH LIGHT to a
 side key in MENU (F1Shrt/F1Long/F2Shrt/F2Long; an assignment
-stored before it was traded works again as-is). Each press
-cycles OFF -> ON -> BLINK -> SOS -> OFF. Works in FM and APRS,
-on the broadcast screen, and inside the modal inbox/editor
-(short press fires on release, long at 400 ms; a MENU-long
-assignment is not honoured inside the modals, where MENU is
-reply/commit). Blink/SOS timing pauses during an APRS TX burst.
+stored before it was traded works again as-is; F1Long by
+default on a fresh/factory radio). Each press toggles it
+on/off. Works in FM and APRS, on the broadcast screen, and
+inside the modal inbox/editor (short press fires on release,
+long at 400 ms; a MENU-long assignment is not honoured inside
+the modals, where MENU is reply/commit).
 
 ## Test plan vs TH-D75
 

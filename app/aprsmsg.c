@@ -2354,10 +2354,9 @@ static void am_modal_eot_step(void)
 }
 
 #ifdef ENABLE_FLASHLIGHT
-/* Flashlight inside the modal loops: step blink/SOS timing (the
- * main loop that normally does it is blocked; ~10 ms per modal
- * iteration) and honour a side key assigned FLASH LIGHT, short
- * or long. MENU-long flashlight is not honoured here -- MENU is
+/* Flashlight inside the modal loops: honour a side key assigned
+ * FLASH LIGHT, short or long (plain on/off toggle, no timing to
+ * step). MENU-long flashlight is not honoured here -- MENU is
  * reply/commit in the modals. White LED is its own GPIO, no
  * conflict with red/green arbitration in am_step. */
 static KEY_Code_t am_side_key = KEY_INVALID;
@@ -2366,9 +2365,6 @@ static bool       am_side_long_fired;
 
 static void am_modal_flashlight(KEY_Code_t key, uint32_t now)
 {
-    gFlashLightBlinkCounter++;
-    FlashlightTimeSlice();
-
     if (key == KEY_SIDE1 || key == KEY_SIDE2) {
         if (am_side_key != key) {
             am_side_key = key;

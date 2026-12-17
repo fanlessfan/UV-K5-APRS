@@ -87,7 +87,7 @@ personal agent — design, implementation, host tests).
 - **Flashlight** — **F1Long by default** on a fresh/factory
   radio (existing side-key assignments are kept on upgrade);
   assignable to any side key (F1Shrt/F1Long/F2Shrt/F2Long).
-  Each press cycles OFF → ON → BLINK → SOS → OFF, in FM, APRS,
+  Each press toggles it on/off, in FM, APRS,
   broadcast and inbox.
 - **Default mode APRS** — a fresh/factory radio boots into APRS
   mode. Choosing FM in MENU sticks across reboots.

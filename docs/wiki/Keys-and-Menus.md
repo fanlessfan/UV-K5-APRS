@@ -25,7 +25,7 @@ Multi-tap: quick repeat cycles letters (2,2,2 = A,B,C), hold = digit, `*` ABC/ab
 `*` seek, `F+*` or hold `*` auto-scan, UP/DOWN tune, EXIT/F+0 off.
 
 ## Menus
-ApOwn, ApDst, ApPath, ApLvl, ApTwst, ApNum, ApMsg after Mode. SysInf: K5-APRS, v1.0, git build ID. Side keys F1Shrt/F1Long/F2Shrt/F2Long assignable incl. FLASH LIGHT (OFF→ON→BLINK→SOS; F1Long by default on fresh/factory) and APRS MSG. Fresh/factory radio boots into APRS mode; choosing FM sticks.
+ApOwn, ApDst, ApPath, ApLvl, ApTwst, ApNum, ApMsg after Mode. SysInf: K5-APRS, v1.0, git build ID. Side keys F1Shrt/F1Long/F2Shrt/F2Long assignable incl. FLASH LIGHT (on/off toggle; F1Long by default on fresh/factory) and APRS MSG. Fresh/factory radio boots into APRS mode; choosing FM sticks.
 
 ## LEDs
 Red solid = TX. Green = receiving frame (real carrier). Slow red flash = unread message. White = flashlight/bootloader.

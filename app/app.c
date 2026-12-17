@@ -26,9 +26,6 @@
 #endif
 #include "app/app.h"
 #include "app/dtmf.h"
-#ifdef ENABLE_FLASHLIGHT
-    #include "app/flashlight.h"
-#endif
 #ifdef ENABLE_FMRADIO
     #include "app/fm.h"
 #endif
@@ -1268,14 +1265,6 @@ static void CheckKeys(void)
 void APP_TimeSlice10ms(void)
 {
     gNextTimeslice = false;
-    gFlashLightBlinkCounter++;
-
-#ifdef ENABLE_FLASHLIGHT
-    /* Early, before the reduced-service / FM-UART-countdown returns
-     * below, so blink/SOS never freeze. APRS modal loops step it
-     * themselves while they block the main loop. */
-    FlashlightTimeSlice();
-#endif
 
 #ifdef ENABLE_AM_FIX
     if (gRxVfo->Modulation == MODULATION_AM) {
@@ -1304,7 +1293,8 @@ void APP_TimeSlice10ms(void)
     if (gCurrentFunction == FUNCTION_TRANSMIT)
     {   // transmitting
 #ifdef ENABLE_AUDIO_BAR
-        if (gSetting_mic_bar && (gFlashLightBlinkCounter % (150 / 10)) == 0) // once every 150ms
+        static uint16_t audioBarCounter;
+        if (gSetting_mic_bar && (++audioBarCounter % (150 / 10)) == 0) // once every 150ms
             UI_DisplayAudioBar();
 #endif
     }

@@ -10,7 +10,7 @@
 
 **Which build do I have?** MENU → SysInf, bottom line = git build ID. Quote it in bug reports.
 
-**Flashlight?** Assign FLASH LIGHT to a side key (F1/F2 short/long); press cycles OFF→ON→BLINK→SOS→OFF.
+**Flashlight?** Assign FLASH LIGHT to a side key (F1/F2 short/long); press toggles it on/off.
 
 **Does APRS survive reboot?** Yes, mode + profile persist. Inbox is RAM only, empty at boot.
 

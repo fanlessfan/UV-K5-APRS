@@ -245,8 +245,6 @@ bool              g_CxCSS_TAIL_Found;
 #endif
 bool              g_SquelchLost;
 
-volatile uint16_t gFlashLightBlinkCounter;
-
 bool              gFlagEndTransmission;
 ReceptionMode_t   gRxReceptionMode;
 
