@@ -31,9 +31,7 @@
 #include "../helper/battery.h"
 #include "../misc.h"
 #include "../settings.h"
-#ifdef ENABLE_FEAT_F4HWN
-    #include "../version.h"
-#endif
+#include "../version.h"
 #include "helper.h"
 #include "inputbox.h"
 #include "menu.h"
@@ -1218,6 +1216,7 @@ void UI_DisplayMenu(void)
                 #ifdef ENABLE_FEAT_F4HWN
                     UI_PrintStringSmallNormal(Edition, 54, 127, 6);
                 #endif
+                UI_PrintStringSmallNormal(BuildId, 54, 127, 7);
 
                 y = 2;
             }

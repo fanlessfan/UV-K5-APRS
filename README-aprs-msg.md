@@ -151,6 +151,9 @@ This replaces the whole firmware (K5 V1 has no multiboot slots).
 3. Recovery is the same procedure with a stock/Armel F4HWN packed
    bin. The bootloader is never touched by this firmware.
 
+SysInf menu shows author/version, battery, edition, and the git
+build ID (short commit hash, `+` suffix if built from a dirty tree).
+
 Build: `make` (APRS MSG on by default; `ENABLE_APRS_MSG=0` returns
 to the exact stock size). Packed bin needs `crcmod`
 (`pip install crcmod`) or any fw-pack equivalent.
@@ -161,8 +164,8 @@ spectrum/bandscope off, screenshot on
 (`ENABLE_FEAT_F4HWN_SCREENSHOT=1`, K5Viewer screen mirror over
 UART; UART on for CHIRP/k5prog/viewer).
 
-Sizes (default build): flash text 58932 + data 16 = 58948,
-packed 58966 of 61439 (web-flasher limit; 2473 free);
+Sizes (default build): flash text 58980 + data 16 = 58996,
+packed 59014 of 61439 (web-flasher limit; 2425 free);
 RAM data+bss 7532 of 16384 (screenshot frame buffers).
 Flash trades for APRS + Broadcast FM + screenshot: audio/mic
 bar, RSSI bar, 1750 Hz tone burst, display invert,

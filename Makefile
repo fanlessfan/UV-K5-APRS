@@ -276,6 +276,15 @@ else
 	#VERSION_STRING := 230930b
 endif
 
+# Build ID: short git hash, '+' suffix when tracked files are modified.
+# version.o is .FORCE-rebuilt, so the embedded ID refreshes every build.
+BUILD_ID ?= $(shell git rev-parse --short=7 HEAD 2>$(NULL_OUTPUT))
+ifeq (, $(BUILD_ID))
+	BUILD_ID := unknown
+else ifneq (, $(shell git status --porcelain --untracked-files=no 2>$(NULL_OUTPUT)))
+	BUILD_ID := $(BUILD_ID)+
+endif
+
 ASFLAGS = -c -mcpu=cortex-m0
 ifeq ($(ENABLE_OVERLAY),1)
 	ASFLAGS += -DENABLE_OVERLAY
@@ -313,7 +322,7 @@ CFLAGS += -Wextra
 #CFLAGS += -Wpedantic
 
 CFLAGS += -DPRINTF_INCLUDE_CONFIG_H
-CFLAGS += -DAUTHOR_STRING=\"$(AUTHOR_STRING)\" -DVERSION_STRING=\"$(VERSION_STRING)\"
+CFLAGS += -DAUTHOR_STRING=\"$(AUTHOR_STRING)\" -DVERSION_STRING=\"$(VERSION_STRING)\" -DBUILD_ID=\"$(BUILD_ID)\"
 
 ifeq ($(ENABLE_SPECTRUM),1)
 CFLAGS += -DENABLE_SPECTRUM

@@ -19,6 +19,7 @@
 
 extern const char Version[];
 extern const char UART_Version[];
+extern const char BuildId[];
 
 #endif
 

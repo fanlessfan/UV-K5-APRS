@@ -12,4 +12,9 @@
     const char Version[]      = AUTHOR_STRING VER;
 #endif
 
+#ifndef BUILD_ID
+    #define BUILD_ID "unknown"
+#endif
+const char BuildId[] = BUILD_ID;
+
 const char UART_Version[] = "UV-K5 Firmware, " AUTHOR_STRING VER "\r\n";
