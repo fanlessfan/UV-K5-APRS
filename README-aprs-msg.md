@@ -89,8 +89,9 @@ UP = newer, DOWN = older (held repeats), EXIT/\* back.
 (dest editor, then message editor, full multi-tap keyboard;
 MENU commits each stage and the final commit sends at once,
 EXIT at any stage cancels and restores the original
-dest/message). Opening the inbox marks all read, and a message
-arriving while it is open counts as read; if all 16 slots are
+dest/message). Only the displayed message counts as read
+(scrolling marks each shown; arrival while open jumps to the
+new message, stays in inbox, EOT sounds); if all 16 slots are
 unread, a new numbered message gets `rejNN` (not stored, no
 alert) like the K1/D75, unnumbered is ignored; otherwise the
 oldest read message is overwritten. A duplicate copy is acked
@@ -122,8 +123,8 @@ Sending: with ApDst set, PTT transmits once and waits for
 **four transmissions total**, then `no ack`. PTT while waiting resends
 now (within the cap). A numbered message addressed to you is shown
 and auto-acked (deduped per sender+number for a minute, rate limited
-to one ack per 10 s). LEDs: red = TX, green = RX frame reception,
-nothing else.
+to one ack per 10 s). LEDs: red solid = TX, green = RX frame reception
+(capture + carrier), slow red flash = unread message.
 
 ## Modem notes
 
