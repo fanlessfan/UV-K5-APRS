@@ -14,7 +14,9 @@ ENABLE_ALARM                    ?= 0
 ENABLE_TX1750                   ?= 0  # traded for APRS integrated UI flash margin (1750 Hz EU repeater tone)
 ENABLE_PWRON_PASSWORD           ?= 0
 ENABLE_DTMF_CALLING             ?= 0
-ENABLE_FLASHLIGHT               ?= 0  # traded for APRS beep/AP flash margin
+# restored 2026-12-17 (scanner cut freed room); no trailing comment:
+# make keeps spaces before #, value would be "1  " and ifeq fails
+ENABLE_FLASHLIGHT               ?= 1
 ENABLE_APRS_MSG                 ?= 1
 ENABLE_APRS_MSG_DIAG            ?= 0
 

@@ -98,6 +98,9 @@
 #endif
 #include "app.h"
 #include "aprsmsg.h"
+#ifdef ENABLE_FLASHLIGHT
+#include "flashlight.h"
+#endif
 #endif
 
 /* ================= core (host-testable) ================= */
@@ -129,6 +132,26 @@
 static bool am_key_press_edge(unsigned held, unsigned key, unsigned invalid)
 {
     return key != held && key != invalid;
+}
+
+/* Modal-loop side-key flashlight trigger. The inbox/editor loops
+ * poll keys directly and block the main loop, so ACTION_Handle
+ * never sees side keys there. Only the flashlight action is
+ * honoured inside a modal (other side actions could tear down
+ * the modal state); short press fires on release, long press at
+ * 400 ms held, matching ACTION_Handle's short/long split.
+ * flashAct is ACTION_OPT_FLASHLIGHT, passed in to keep the core
+ * free of settings.h. */
+#define AM_SIDE_LONG_MS 400u
+static bool am_side_flash_trigger(uint8_t shortAct, uint8_t longAct,
+                                  uint8_t flashAct, uint32_t heldMs,
+                                  bool released, bool longFired)
+{
+    if (longFired)
+        return false;
+    if (heldMs >= AM_SIDE_LONG_MS)
+        return longAct == flashAct;
+    return released && shortAct == flashAct;
 }
 
 typedef struct {
@@ -2313,6 +2336,55 @@ static void am_modal_eot_step(void)
     }
 }
 
+#ifdef ENABLE_FLASHLIGHT
+/* Flashlight inside the modal loops: step blink/SOS timing (the
+ * main loop that normally does it is blocked; ~10 ms per modal
+ * iteration) and honour a side key assigned FLASH LIGHT, short
+ * or long. MENU-long flashlight is not honoured here -- MENU is
+ * reply/commit in the modals. White LED is its own GPIO, no
+ * conflict with red/green arbitration in am_step. */
+static KEY_Code_t am_side_key = KEY_INVALID;
+static uint32_t   am_side_at;
+static bool       am_side_long_fired;
+
+static void am_modal_flashlight(KEY_Code_t key, uint32_t now)
+{
+    gFlashLightBlinkCounter++;
+    FlashlightTimeSlice();
+
+    if (key == KEY_SIDE1 || key == KEY_SIDE2) {
+        if (am_side_key != key) {
+            am_side_key = key;
+            am_side_at = now;
+            am_side_long_fired = false;
+        } else if (!am_side_long_fired &&
+                   (uint32_t)(now - am_side_at) >= AM_SIDE_LONG_MS) {
+            uint8_t longAct = key == KEY_SIDE1
+                ? gEeprom.KEY_1_LONG_PRESS_ACTION
+                : gEeprom.KEY_2_LONG_PRESS_ACTION;
+            am_side_long_fired = true;
+            if (am_side_flash_trigger(0, longAct, ACTION_OPT_FLASHLIGHT,
+                                      now - am_side_at, false, false))
+                ACTION_FlashLight();
+        }
+    } else if (am_side_key != KEY_INVALID) {
+        uint8_t shortAct = am_side_key == KEY_SIDE1
+            ? gEeprom.KEY_1_SHORT_PRESS_ACTION
+            : gEeprom.KEY_2_SHORT_PRESS_ACTION;
+        if (am_side_flash_trigger(shortAct, 0, ACTION_OPT_FLASHLIGHT,
+                                  now - am_side_at, true,
+                                  am_side_long_fired))
+            ACTION_FlashLight();
+        am_side_key = KEY_INVALID;
+    }
+}
+#else
+static void am_modal_flashlight(KEY_Code_t key, uint32_t now)
+{
+    (void)key; (void)now;
+}
+#endif
+
 /* Modal loop shared by text editor and full-screen inbox:
  * main loop blocked, APRS RX/ack/retry keep running inside. */
 static void am_editor_loop(am_state_t *s)
@@ -2329,6 +2401,7 @@ static void am_editor_loop(am_state_t *s)
         am_modal_eot_step();
         KEY_Code_t key = KEYBOARD_Poll();
         uint32_t now = am_now_ms();
+        am_modal_flashlight(key, now);
         if (key != held) {
             if (key != KEY_INVALID) am_edit_key(s, key, true, now);
             else am_edit_key(s, held, false, now);
@@ -2421,6 +2494,7 @@ static void am_run_inbox(void)
         am_modal_eot_step();
         KEY_Code_t key = KEYBOARD_Poll();
         uint32_t now = am_now_ms();
+        am_modal_flashlight(key, now);
         bool act = am_key_press_edge(held, key, KEY_INVALID);
         if (!act && (key == KEY_UP || key == KEY_DOWN) &&
             (int32_t)(now - heldAt) >= 250) {

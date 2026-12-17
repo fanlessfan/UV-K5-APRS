@@ -356,6 +356,15 @@ int main(void)
     CHECK(am_key_press_edge(99, 10, 99));    /* other key */
     CHECK(!am_key_press_edge(10, 10, 99));   /* held repeat no edge */
 
+    /* modal side-key flashlight trigger (flashAct=1) */
+    CHECK(am_side_flash_trigger(1, 0, 1, 100, true, false));   /* short=flash, released */
+    CHECK(!am_side_flash_trigger(1, 0, 1, 100, false, false)); /* still held, no fire yet */
+    CHECK(!am_side_flash_trigger(3, 0, 1, 100, true, false));  /* short=other action */
+    CHECK(am_side_flash_trigger(3, 1, 1, 400, false, false));  /* long=flash at 400 ms */
+    CHECK(!am_side_flash_trigger(3, 1, 1, 399, false, false)); /* not long yet */
+    CHECK(!am_side_flash_trigger(1, 3, 1, 500, true, true));   /* long fired: no short on release */
+    CHECK(!am_side_flash_trigger(1, 3, 1, 500, false, false)); /* held past long, long=other */
+
     /* Red LED: TX solid overrides all; green RX overrides the
      * unread flash; unread flashes 200 ms per 2 s; read = off. */
     CHECK(am_led_red(true, false, false, 1000));    /* TX solid */

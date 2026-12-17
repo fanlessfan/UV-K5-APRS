@@ -161,11 +161,11 @@ spectrum/bandscope off, screenshot on
 (`ENABLE_FEAT_F4HWN_SCREENSHOT=1`, K5Viewer screen mirror over
 UART; UART on for CHIRP/k5prog/viewer).
 
-Sizes (default build): flash text 58360 + data 16 = 58376,
-packed 58394 of 61439 (web-flasher limit; 3045 free);
-RAM data+bss 7512 of 16384 (screenshot frame buffers).
+Sizes (default build): flash text 58932 + data 16 = 58948,
+packed 58966 of 61439 (web-flasher limit; 2473 free);
+RAM data+bss 7532 of 16384 (screenshot frame buffers).
 Flash trades for APRS + Broadcast FM + screenshot: audio/mic
-bar, RSSI bar, 1750 Hz tone burst, display invert, flashlight,
+bar, RSSI bar, 1750 Hz tone burst, display invert,
 copy channel to VFO, RX/TX timer, VOX, AM-fix, sleep,
 resume-state, small-bold font, scan ranges, and the SetNFM
 narrower-bandwidth menu
@@ -192,6 +192,16 @@ EEPROM (scan lists, resume mode, per-channel scanlist bits) are
 kept as stored for CHIRP compatibility but no longer do
 anything. Manual channel/frequency stepping (UP/DOWN, digits)
 is unchanged.
+
+**Flashlight restored 2026-12-17** (white LED, its own GPIO, no
+conflict with the red/green APRS LEDs): assign FLASH LIGHT to a
+side key in MENU (F1Shrt/F1Long/F2Shrt/F2Long; an assignment
+stored before it was traded works again as-is). Each press
+cycles OFF -> ON -> BLINK -> SOS -> OFF. Works in FM and APRS,
+on the broadcast screen, and inside the modal inbox/editor
+(short press fires on release, long at 400 ms; a MENU-long
+assignment is not honoured inside the modals, where MENU is
+reply/commit). Blink/SOS timing pauses during an APRS TX burst.
 
 ## Test plan vs TH-D75
 

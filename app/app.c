@@ -1270,6 +1270,13 @@ void APP_TimeSlice10ms(void)
     gNextTimeslice = false;
     gFlashLightBlinkCounter++;
 
+#ifdef ENABLE_FLASHLIGHT
+    /* Early, before the reduced-service / FM-UART-countdown returns
+     * below, so blink/SOS never freeze. APRS modal loops step it
+     * themselves while they block the main loop. */
+    FlashlightTimeSlice();
+#endif
+
 #ifdef ENABLE_AM_FIX
     if (gRxVfo->Modulation == MODULATION_AM) {
         AM_fix_10ms(gEeprom.RX_VFO);
@@ -1325,12 +1332,6 @@ void APP_TimeSlice10ms(void)
 #ifdef ENABLE_FMRADIO
     if (gFmRadioMode && gFmRadioCountdown_500ms > 0)   // 1of11
         return;
-#endif
-
-#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_FEAT_F4HWN_RESCUE_OPS)
-    #ifdef ENABLE_FLASHLIGHT
-        FlashlightTimeSlice();
-    #endif
 #endif
 
 #ifdef ENABLE_VOX
