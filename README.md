@@ -13,7 +13,7 @@ messages.
 Based on [Armel F4HWN's uv-k5-firmware-custom](https://github.com/armel/uv-k5-firmware-custom)
 (Broadcast edition configuration; upstream README kept as
 [README-upstream.md](README-upstream.md)). Developed and on-air
-tested by **fanlessfan (VA3EFZ / VA3EMQ)** with **Muse** (Meta AI
+tested with **Muse** (Meta AI
 personal agent — design, implementation, host tests).
 
 > ⚠️ **UV-K5 V1 only.** Check the label under the battery: no
