@@ -989,10 +989,7 @@ void UI_DisplayMenu(void)
 
         case MENU_VOL:
 #ifdef ENABLE_FEAT_F4HWN
-            sprintf(String, "%s\n%s",
-                AUTHOR_STRING_2,
-                VERSION_STRING_2
-            );
+            strcpy(String, "UV-K5\nAPRS v1.0");
 #else
             sprintf(String, "%u.%02uV\n%u%%",
                 gBatteryVoltageAverage / 100, gBatteryVoltageAverage % 100,
@@ -1213,7 +1210,7 @@ void UI_DisplayMenu(void)
 
                 /* FRAME_LINES is 7 (pages 0..6; hardware status
                  * line is separate), so everything must fit in
-                 * lines 0..6: battery 0, F4HWN/v4.3 big text
+                 * lines 0..6: battery 0, UV-K5/APRS v1.0 big text
                  * 1..4, Edition 5, BuildId 6. Drawing BuildId
                  * at line 7 wrote past gFrameBuffer and never
                  * reached the LCD. */

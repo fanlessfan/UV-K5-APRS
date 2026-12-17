@@ -6,8 +6,8 @@
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
-    const char Version[]      = AUTHOR_STRING_2 " " VERSION_STRING_2;
-    const char Edition[]      = EDITION_STRING;
+    const char Version[]      = "UV-K5-APRS v1.0";
+    const char Edition[]      = "F4HWN v4.3 base";
 #else
     const char Version[]      = AUTHOR_STRING VER;
 #endif

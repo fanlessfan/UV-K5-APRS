@@ -130,7 +130,7 @@ void UI_DisplayWelcome(void)
             gFrameBuffer[4][i] ^= 0xFF;
         }
 
-        sprintf(WelcomeString3, "%s Edition", Edition);
+        sprintf(WelcomeString3, "%s", Edition);
         UI_PrintStringSmallNormal(WelcomeString3, 0, 127, 6);
 
         /*
