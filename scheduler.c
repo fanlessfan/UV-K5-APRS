@@ -15,6 +15,9 @@
  */
 
 #include "app/chFrScanner.h"
+#ifdef ENABLE_APRS_MSG
+    #include "app/aprsmsg.h"
+#endif
 #ifdef ENABLE_FMRADIO
     #include "app/fm.h"
 #endif
@@ -107,7 +110,15 @@ void SystickHandler(void)
 
 #ifdef ENABLE_FMRADIO
     if (gFM_ScanState != FM_SCAN_OFF && gCurrentFunction != FUNCTION_MONITOR)
-        if (gCurrentFunction != FUNCTION_TRANSMIT && gCurrentFunction != FUNCTION_RECEIVE)
+        /* APRS forces FUNCTION_RECEIVE for FSK listening; that is not
+         * voice RX, so the broadcast scan countdown must still run
+         * (same exemption as ACTION_Scan_FM and the FM_Play gate). */
+        if (gCurrentFunction != FUNCTION_TRANSMIT &&
+            (gCurrentFunction != FUNCTION_RECEIVE
+#ifdef ENABLE_APRS_MSG
+             || APP_AprsActive()
+#endif
+            ))
             DECREMENT_AND_TRIGGER(gFmPlayCountdown_10ms, gScheduleFM);
 #endif
 
