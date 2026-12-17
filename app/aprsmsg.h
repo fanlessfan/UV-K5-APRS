@@ -24,8 +24,6 @@ bool APP_AprsPtt(void);             /* true: PTT consumed (APRS send, or
 void APP_AprsReconfigure(void);     /* after VFO retune/reconfigure */
 bool APP_AprsInboxKey(unsigned key);/* * inbox list, UP/DOWN, EXIT */
 void APP_AprsDrawBottom(void);      /* main-screen pages 3-6 */
-void APP_AprsDrawSignal(void);      /* page 6 signal line only;
-                                       caller blits (500 ms slice) */
 void APP_AprsEotTone(uint16_t freq);/* one SetEOT tone, APRS RX-safe */
 
 /* menu config ids */

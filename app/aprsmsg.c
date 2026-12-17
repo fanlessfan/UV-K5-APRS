@@ -305,30 +305,39 @@ static char *am_format_own_dst(char *buf, const am_profile_t *p)
     return am_fit_line(buf);
 }
 
-/* Page 4: inbox "VA3EFZ-7:HELLO" or the outgoing message, cut
- * with '~' when it does not fit the 18-char line. One extra char
- * is copied past the line so am_fit_line can mark the cut. */
-static char *am_format_msg_line(char *buf, const char *from,
+/* Pages 4-5: inbox "VA3EFZ-7:HELLO" or outgoing message over
+ * two 18-char lines (Fei 2026-12-16: signal line removed, message
+ * gets both lines). '~' at end of line 2 marks a cut past 36. */
+static void am_format_msg_lines(char *l1, char *l2, const char *from,
                                 uint8_t fromLen, uint8_t fromSsid,
                                 const char *inbox, uint8_t inboxLen,
                                 const char *msg, uint8_t msgLen)
 {
-    char *o = buf;
+    char full[40];
+    char *o = full;
     if (fromLen) {
         o = am_put_call(o, from, fromLen, fromSsid);
         *o++ = ':';
         msg = inbox;
         msgLen = inboxLen;
     }
-    uint8_t room = (uint8_t)(AM_LINE_MAX + 1u - (o - buf));
+    uint8_t room = (uint8_t)(37u - (o - full));
     if (msgLen > room)
         msgLen = room;
     memcpy(o, msg, msgLen);
     o[msgLen] = 0;
-    return am_fit_line(buf);
+    memcpy(l1, full, 18);
+    l1[18] = 0;
+    if (strlen(full) <= 18u) {
+        l1[strlen(full)] = 0;
+        l2[0] = 0;
+    } else {
+        strcpy(l2, full + 18);
+        am_fit_line(l2);
+    }
 }
 
-/* Page 5: path + status, e.g. "DIRECT PTT", "DIRECT wait07 1/4"
+/* Page 6: path + status, e.g. "DIRECT PTT", "DIRECT wait07 1/4"
  * (longest "WIDE1-1 wait99 4/4" = 18), "DIRECT ACK 07". A note
  * (error) replaces the whole line in the caller. */
 static char *am_format_path_status(char *buf, uint8_t path,
@@ -353,30 +362,6 @@ static char *am_format_path_status(char *buf, uint8_t path,
     }
     *o = 0;
     return buf;
-}
-
-/* Page 6 signal: corrected dBm clamped to the FM RSSI bar's
- * -141..-53 range, 1..10 blocks over it (-141 = 1, -100 = 6,
- * -69 and up = 10). */
-static int16_t am_clamp_dbm(int16_t dbm)
-{
-    return dbm < -141 ? -141 : dbm > -53 ? -53 : dbm;
-}
-static uint8_t am_signal_blocks(int16_t dbm)
-{
-    int16_t v = (int16_t)((am_clamp_dbm(dbm) + 149) >> 3);
-    return v > 10 ? 10u : (uint8_t)v;
-}
-static char *am_format_dbm(char *o, int16_t dbm)
-{
-    uint8_t v = (uint8_t)-am_clamp_dbm(dbm);
-    *o++ = '-';
-    if (v >= 100u) {
-        *o++ = '1';
-        v = (uint8_t)(v - 100u);
-    }
-    o = am_put2(o, v);
-    return am_put(o, "dBm");
 }
 
 /* CRC-16/X.25 (AX.25 FCS), one byte */
@@ -1313,6 +1298,8 @@ static void am_start_send(am_state_t *s)
     s->dirty = true;
 }
 
+static uint8_t am_snapRxCode, am_snapTxCode, am_snapComp, am_snapBw;
+
 /* One tone of the SetEOT sequence (400/400/500/600 Hz).
  * Register diff vs FM path (UI_MAIN_TimeSlice500ms ->
  * AUDIO_PlayBeep), Fei 2026-12-16: FM EOT clip tiny, APRS
@@ -1329,13 +1316,16 @@ static void am_start_send(am_state_t *s)
  * off, amp stays OFF (gEnableSpeaker false). APRS: am_rx_arm
  * turned amp ON before its REG_70/71/72/58/59 writes, so
  * switching reached speaker every tone.
- * Fix: match FM state before tone (amp off, AF mute, FSK
- * stopped, REG_48 full FM gains, REG_70 gain-1 write as
- * stock), exact stock tone sequence at FULL FM peak
- * (reduced peak falsified saturation; keep volume parity
- * with FM EOT), re-arm FSK after with amp on last (arm
- * final state unchanged). Broadcast hard mute as stock.
- * No TX: PA never enabled. */
+ * 36f6cb8 matched that state, amp on last in arm -- Fei:
+ * still clipping louder than FM. Remaining diffs: DTMF
+ * decoder on, filter forced wide + compander forced off
+ * (snapshot holds FM values), FUNCTION_RECEIVE, FSK regs.
+ * Hypothesis: one of those DSP blocks switching/settling
+ * is the transient. This build: DTMF off, FM filter +
+ * compander restored around the tone, 100 ms amp-off
+ * settles before/after; wide/comp-off/DTMF-on restored
+ * amp-off before re-arm. Full FM peak kept (reduced peak
+ * falsified saturation). No TX: PA never enabled. */
 void APP_AprsEotTone(uint16_t freq)
 {
 #ifdef APRSMSG_DIAG
@@ -1349,10 +1339,13 @@ void APP_AprsEotTone(uint16_t freq)
     BK4819_SetAF(BK4819_AF_MUTE);  /* FM idle state */
     BK4819_WriteRegister(BK4819_REG_59, 0);  /* FSK off */
     BK4819_WriteRegister(BK4819_REG_58, 0);
+    BK4819_DisableDTMF();
+    BK4819_SetFilterBandwidth((BK4819_FilterBandwidth_t)am_snapBw, false);
+    BK4819_SetCompander(am_snapComp >= 2u ? am_snapComp : 0u);
     BK4819_WriteRegister(BK4819_REG_48, (uint16_t)(
         (11u << 12) | ((uint16_t)gEeprom.VOLUME_GAIN << 4) |
         gEeprom.DAC_GAIN));        /* full FM gains, amp off */
-    SYSTEM_DelayMs(20);
+    SYSTEM_DelayMs(100);           /* amp-off settle */
     BK4819_WriteRegister(BK4819_REG_70, BK4819_REG_70_ENABLE_TONE1 |
         (1u << BK4819_REG_70_SHIFT_TONE1_TUNING_GAIN)); /* stock */
     BK4819_PlayTone(freq, true);   /* mute, AF beep, REG_70 gain 28 */
@@ -1366,8 +1359,10 @@ void APP_AprsEotTone(uint16_t freq)
     AUDIO_AudioPathOff();
     SYSTEM_DelayMs(5);
     BK4819_TurnsOffTones_TurnsOnRX();
-    SYSTEM_DelayMs(5);
-    am_rx_arm();                   /* FSK re-arm, amp on last */
+    BK4819_SetFilterBandwidth(BK4819_FILTER_BW_WIDE, false);
+    BK4819_SetCompander(0);
+    SYSTEM_DelayMs(100);           /* amp-off settle */
+    am_rx_arm();                   /* FSK+DTMF re-arm, amp on last */
 #ifdef ENABLE_FMRADIO
     if (gFmRadioMode && !gMute)
         BK1080_Mute(false);
@@ -1694,7 +1689,6 @@ static bool am_loaded;
 static bool am_pending;
 static int8_t am_pending_edit = -1;
 static ModulationMode_t am_prevMod = MODULATION_FM;
-static uint8_t am_snapRxCode, am_snapTxCode, am_snapComp, am_snapBw;
 static uint8_t am_greenHold, am_busySlots;
 
 static void am_redraw(void) { gUpdateDisplay = true; gUpdateStatus = true; }
@@ -1912,37 +1906,6 @@ void APP_AprsTask(void)
     am_step(gScreenToDisplay == DISPLAY_MENU);
 }
 
-/* Page 6 signal line: "-87dBm" + up to 10 filled blocks, only while the
- * squelch is open (g_SquelchLost, the same gate as the FM
- * antenna/bars icon; APRS RX is forced open for the demod, so
- * idle noise must not show) and not while transmitting. Blank
- * otherwise. dBm source and band correction are the FM RSSI
- * bar's (BK4819_GetRSSI_dBm + dBmCorrTable). Redrawn on every
- * full main redraw and on the stock 500 ms RSSI slice via
- * APP_AprsDrawSignal, so it tracks/clears like the FM bars with
- * no extra timer and no APRS-task timing change. */
-static void am_draw_signal(void)
-{
-    memset(gFrameBuffer[6], 0, sizeof(gFrameBuffer[6]));
-    if (!g_SquelchLost || gCurrentFunction == FUNCTION_TRANSMIT)
-        return;
-    int16_t dbm = (int16_t)(BK4819_GetRSSI_dBm() +
-                            dBmCorrTable[gRxVfo->Band]);
-    char buf[10];
-    *am_format_dbm(buf, dbm) = 0;
-    am_line(6, buf);
-    uint8_t blocks = am_signal_blocks(dbm);
-    for (uint8_t i = 0; i < blocks; i++)
-        memset(gFrameBuffer[6] + 57u + i * 7u, 0x7Eu, 5u);
-}
-void APP_AprsDrawSignal(void)
-{
-    am_ensure_loaded();
-    if (am_s.inboxView)
-        return;   /* page 6 is inbox text while list open */
-    am_draw_signal();
-}
-
 /* * toggles inbox list (bottom pages), UP/DOWN scroll,
  * EXIT closes. Returns true when consumed. Opening marks
  * all read (unread/full rej rule). */
@@ -1968,8 +1931,9 @@ bool APP_AprsInboxKey(unsigned key)
 
 /* Main-screen bottom, pages 3-6 (page 3 is the empty centre band
  * in main-only layout; FRAME_LINES is 7, there is no page 7):
- * own>dest / inbox-or-message / path+status / signal. Pages
- * 3-5 cleared here, page 6 in the signal draw; every line at
+ * own>dest / message line 1 / message line 2 / path+status
+ * (signal line removed, Fei 2026-12-16). Pages 3-6 cleared
+ * here; every line at
  * most 18 chars, so nothing spills into the line below and no
  * stale pixels survive. */
 void APP_AprsDrawBottom(void)
@@ -1977,13 +1941,12 @@ void APP_AprsDrawBottom(void)
     am_ensure_loaded();
     am_state_t *s = &am_s;
     char buf[24];
-    memset(gFrameBuffer[3], 0, 3u * sizeof(gFrameBuffer[3]));
+    memset(gFrameBuffer[3], 0, 4u * sizeof(gFrameBuffer[3]));
     if (s->inboxView) {
         /* Inbox list, one message: "03/16 VA3EFZ-7" + text rows
          * ('~' = continues). UP newer, DOWN older, EXIT/star back.
          * Page 6 cleared too: VFO draw puts step size there and
          * am_line only overwrites its own string width. */
-        memset(gFrameBuffer[6], 0, sizeof(gFrameBuffer[6]));
         if (!s->inbox.count) {
             am_line(3, "Inbox empty");
             return;
@@ -2005,15 +1968,17 @@ void APP_AprsDrawBottom(void)
     const am_inbox_msg_t *e = s->inbox.count ?
         am_inbox_at(&s->inbox, 0) : NULL;
     am_line(3, am_format_own_dst(buf, &s->p));
-    am_line(4, am_format_msg_line(buf, e ? e->from : "", e ? e->fromLen : 0,
-                                  e ? e->ssid : 0, e ? e->text : "",
-                                  e ? e->len : 0, s->p.msg, s->p.msgLen));
+    char l2[24];
+    am_format_msg_lines(buf, l2, e ? e->from : "", e ? e->fromLen : 0,
+                        e ? e->ssid : 0, e ? e->text : "",
+                        e ? e->len : 0, s->p.msg, s->p.msgLen);
+    am_line(4, buf);
+    am_line(5, l2);
     if (s->note[0])
-        am_line(5, s->note);
+        am_line(6, s->note);
     else
-        am_line(5, am_format_path_status(buf, s->p.path, s->ackState,
+        am_line(6, am_format_path_status(buf, s->p.path, s->ackState,
                                          s->ackNum, s->txCount));
-    am_draw_signal();
 }
 
 /* ---- MENU config ---- */

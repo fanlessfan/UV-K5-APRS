@@ -457,13 +457,6 @@ void DisplayRSSIBar(const bool now)
             else
                 GUI_DisplaySmallest("AP", 3, 17, false, true);
         }
-        /* Page 6 signal line, same 500 ms cadence as the FM
-         * antenna/bars above; the BlitFullScreen below (now)
-         * puts it on screen, and squelch closing clears it on
-         * the next slice. Only reached on the main screen in
-         * receive (UI_MAIN_TimeSlice500ms), never over MENU or
-         * broadcast FM. */
-        APP_AprsDrawSignal();
     }
 #endif
     if (now)
@@ -1234,7 +1227,7 @@ void UI_DisplayMain(void)
             UI_PrintStringSmallNormal(t, LCD_WIDTH + 2, 0, line + 1);
 #endif
 
-            /* APRS owns page 6 (signal/inbox line): no step size */
+            /* APRS owns page 6 (status/inbox line): no step size */
             if (isMainOnly() && !gDTMF_InputMode
 #ifdef ENABLE_APRS_MSG
                 && !APP_AprsActive()

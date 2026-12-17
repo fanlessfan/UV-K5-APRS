@@ -250,31 +250,33 @@ int main(void)
         am_defaults(&d);
         CHECK(strcmp(am_format_own_dst(line, &d), "set ApOwn>ApDst") == 0);
 
-        /* outgoing message, exact fit and cut */
-        CHECK(strcmp(am_format_msg_line(line, "", 0, 0, "", 0,
-                                        "HELLO", 5), "HELLO") == 0);
-        CHECK(strcmp(am_format_msg_line(line, "", 0, 0, "", 0,
-                                        "123456789012345678", 18),
-                     "123456789012345678") == 0);
-        CHECK(strcmp(am_format_msg_line(line, "", 0, 0, "", 0,
-                                        "1234567890123456789", 19),
-                     "12345678901234567~") == 0);
-        /* inbox From:text, room shrinks with a long sender */
-        CHECK(strcmp(am_format_msg_line(line, "VA3EFZ", 6, 7,
-                                        "HELLO", 5, "HELLO", 5),
-                     "VA3EFZ-7:HELLO") == 0);
-        CHECK(strcmp(am_format_msg_line(line, "VA3EFZ", 6, 7,
-                                        "123456789", 9, "HELLO", 5),
-                     "VA3EFZ-7:123456789") == 0);
-        CHECK(strcmp(am_format_msg_line(line, "VA3EFZ", 6, 7,
-                                        "1234567890", 10, "HELLO", 5),
-                     "VA3EFZ-7:12345678~") == 0);
-        CHECK(strcmp(am_format_msg_line(line, "ABCDEF", 6, 15,
-                                        "12345678", 8, "HELLO", 5),
-                     "ABCDEF-15:12345678") == 0);
-        CHECK(strcmp(am_format_msg_line(line, "ABCDEF", 6, 15,
-                                        "123456789", 9, "HELLO", 5),
-                     "ABCDEF-15:1234567~") == 0);
+        /* message over two lines, exact fit and cut */
+        char l2[24];
+        am_format_msg_lines(line, l2, "", 0, 0, "", 0, "HELLO", 5);
+        CHECK(strcmp(line, "HELLO") == 0 && l2[0] == 0);
+        am_format_msg_lines(line, l2, "", 0, 0, "", 0,
+                            "123456789012345678", 18);
+        CHECK(strcmp(line, "123456789012345678") == 0 && l2[0] == 0);
+        am_format_msg_lines(line, l2, "", 0, 0, "", 0,
+                            "123456789012345678901234567890123456", 36);
+        CHECK(strcmp(line, "123456789012345678") == 0);
+        CHECK(strcmp(l2, "901234567890123456") == 0);
+        am_format_msg_lines(line, l2, "", 0, 0, "", 0,
+                            "1234567890123456789012345678901234567", 37);
+        CHECK(strcmp(l2, "90123456789012345~") == 0);
+        /* inbox From:text wraps onto line 2 */
+        am_format_msg_lines(line, l2, "VA3EFZ", 6, 7,
+                            "HELLO", 5, "HELLO", 5);
+        CHECK(strcmp(line, "VA3EFZ-7:HELLO") == 0 && l2[0] == 0);
+        am_format_msg_lines(line, l2, "VA3EFZ", 6, 7,
+                            "12345678901234567890", 20, "HELLO", 5);
+        CHECK(strcmp(line, "VA3EFZ-7:123456789") == 0);
+        CHECK(strcmp(l2, "01234567890") == 0);
+        am_format_msg_lines(line, l2, "ABCDEF", 6, 15,
+                            "123456789012345678901234567", 27,
+                            "HELLO", 5);
+        CHECK(strcmp(line, "ABCDEF-15:12345678") == 0);
+        CHECK(strcmp(l2, "90123456789012345~") == 0);
 
         /* path + status, all paths/states fit */
         CHECK(strcmp(am_format_path_status(line, 0, AM_ACK_NONE, 0, 0),
@@ -293,21 +295,6 @@ int main(void)
         CHECK(strcmp(am_format_path_status(line, 0, AM_ACK_WAIT, 0, 9),
                      "DIRECT wait01 4/4") == 0);
 
-        /* signal dBm text + blocks, FM bar clamp range */
-        *am_format_dbm(line, -87) = 0;
-        CHECK(strcmp(line, "-87dBm") == 0);
-        *am_format_dbm(line, -141) = 0;
-        CHECK(strcmp(line, "-141dBm") == 0);
-        *am_format_dbm(line, -160) = 0;   /* clamped like FM bar */
-        CHECK(strcmp(line, "-141dBm") == 0);
-        *am_format_dbm(line, -20) = 0;
-        CHECK(strcmp(line, "-53dBm") == 0);
-        CHECK(am_signal_blocks(-141) == 1);
-        CHECK(am_signal_blocks(-100) == 6);
-        CHECK(am_signal_blocks(-87) == 7);
-        CHECK(am_signal_blocks(-69) == 10);
-        CHECK(am_signal_blocks(-53) == 10);
-        CHECK(am_signal_blocks(-160) == 1);
     }
 
     printf("aprsmsg host tests: %d checks passed\n", checks);

@@ -33,12 +33,11 @@ channel to VFO (F+1) compiled out for reboot persistence
   icon replaces it, as FM replaces its indicator), and the four
   lines below (pages
   3-6) show `Own>Dest`, inbox `From:text` (or the outgoing
-  message), path + status (`DIRECT PTT` ready /
-  `DIRECT wait07 1/4` / `DIRECT ACK 07` / `DIRECT no ack 07`;
-  an error note replaces that line), and a signal line that is
-  blank idle and shows `-87dBm` plus up to 10 filled blocks
-  while the squelch is open (same dBm source/correction and
-  500 ms update cadence as the FM antenna/bars). Lines are at
+  message) over two lines, and path + status (`DIRECT PTT`
+  ready / `DIRECT wait07 1/4` / `DIRECT ACK 07` /
+  `DIRECT no ack 07`; an error note replaces that line).
+  No signal line (removed 2026-12-16; top antenna/bars icon
+  unchanged). Lines are at
   most 18 small-font chars, `~` marks a cut; a longer line would
   spill into the line below, which is what made the old
   `Own>Dest DIRECT` line leave remnants in the message line.
@@ -146,8 +145,8 @@ spectrum/bandscope off, screenshot on
 (`ENABLE_FEAT_F4HWN_SCREENSHOT=1`, K5Viewer screen mirror over
 UART; UART on for CHIRP/k5prog/viewer).
 
-Sizes (default build): flash text 61400 + data 16 = 61416 of 61439
-(web-flasher limit; 23 free), packed 61434; RAM data+bss 6744 of
+Sizes (default build): flash text 61176 + data 16 = 61192 of 61439
+(web-flasher limit; 247 free), packed 61210; RAM data+bss 6744 of
 16384 (screenshot frame buffers). Flash trades for APRS +
 Broadcast FM + screenshot: audio/mic bar, RSSI bar, 1750 Hz tone
 burst, display invert, flashlight, copy channel to VFO, RX/TX
@@ -155,7 +154,7 @@ timer, VOX, AM-fix, sleep, resume-state, small-bold font, scan
 ranges, the ham scanner (`ENABLE_SCANNER=0`; broadcast FM
 auto-scan kept) and the SetNFM narrower-bandwidth menu
 (`ENABLE_FEAT_F4HWN_NARROWER=0`, traded for the four-line APRS
-bottom layout + signal line; a previously stored SetNFM value
+bottom layout; a previously stored SetNFM value
 still applies, the W/N bandwidth toggle still works) compiled
 out. The dead SetInv/MicBar/VOX menu entries (features already
 traded, they only showed NA) are gone from the menu list.
@@ -171,8 +170,8 @@ traded, they only showed NA) are gone from the menu list.
 3. D75 sends a numbered message to Own: with SetEOT = 3 the K5
    runs the SetEOT sequence (400/400/500/600 Hz beeps + green LED
    blink; new message only, not ACK/retransmit copy; SetEOT = 0
-   stays silent; APRS tones run at reduced peak vs FM EOT while
-   clipping is investigated), inbox shows it, red auto-ack burst, D75 stops
+   stays silent; APRS tone clipping vs FM EOT still being
+   investigated), inbox shows it, red auto-ack burst, D75 stops
    retrying.
 4. D75 off: K5 retries at 30 s intervals, four transmissions max,
    then `no ack`. Keys responsive throughout except the ~1 s TX;
