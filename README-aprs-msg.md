@@ -125,8 +125,8 @@ spectrum/bandscope off, screenshot on
 (`ENABLE_FEAT_F4HWN_SCREENSHOT=1`, K5Viewer screen mirror over
 UART; UART on for CHIRP/k5prog/viewer).
 
-Sizes (default build): flash text 61408 + data 16 = 61424 of 61439
-(web-flasher limit; 15 free); RAM data+bss 6744 of 16384
+Sizes (default build): flash text 61396 + data 16 = 61412 of 61439
+(web-flasher limit; 27 free); RAM data+bss 6744 of 16384
 (screenshot frame buffers). Flash trades for APRS + Broadcast FM
 + screenshot: audio/mic bar, RSSI bar, 1750 Hz tone burst,
 display invert, flashlight, copy channel to VFO, RX/TX timer,

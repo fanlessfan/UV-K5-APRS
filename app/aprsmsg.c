@@ -1154,70 +1154,74 @@ static void am_start_send(am_state_t *s)
  * APRS way. AUDIO_PlayBeep cannot be used: it returns while
  * FUNCTION_RECEIVE (APRS forces receive), REG_48 gains are zero
  * in APRS so it would be silent anyway, and it leaves REG_71/
- * REG_30 in TX-tone state without restoring the FSK engine. So
- * replicate its register sequence (audio.c): amp off, PlayTone,
- * amp on, 60 ms settle muted, ExitTxMute for the tone,
- * EnterTxMute, amp off, TurnsOffTones_TurnsOnRX; am_rx_arm then
- * restores AF FM, REG_48 gains zero and the FSK engine exactly as
- * proven. The amp-on step is essential: decode completes ~300 ms
- * after carrier end, by which time tail-tone elimination has
- * turned the speaker amp off (app.c END_OF_RX_MODE_TTE) -- the
- * first version never re-enabled it and beeped silently. REG_48
- * gains are raised for the tone only (arm zeroes them). No TX:
- * PA never enabled. Called from UI_MAIN_TimeSlice500ms, which
- * owns the sequence timing and the green LED blink. */
+ * REG_30 in TX-tone state without restoring the FSK engine.
+ *
+ * Anti-pop (Fei heard clipping around each tone in b568149):
+ * that version toggled the speaker amp off/on around every tone,
+ * ramped REG_48 gain in 10-unit (5 dB) steps up and 8-unit steps
+ * down, stopped the fade at gain 8 and then hard-muted, peaked
+ * at fixed gain 58 regardless of the volume setting, and hard-
+ * muted the broadcast. Now: the amp stays on throughout (APRS
+ * arm leaves it on with gains zero; AudioPathOn only ensures it
+ * if tail-tone elimination turned it off), gain ramps in
+ * 2-unit (1 dB) steps every 2 ms from true zero to the user's
+ * VOLUME_GAIN/DAC_GAIN -- the same peak stock SetEOT plays at in
+ * FM mode -- holds the stock 30 ms, and ramps back to true zero
+ * before muting. Broadcast volume (BK1080 REG_05 low nibble)
+ * ramps down/up instead of a hard mute cut. am_rx_arm then
+ * restores AF FM, REG_48 gains zero and the FSK engine exactly
+ * as proven. No TX: PA never enabled. Called from
+ * UI_MAIN_TimeSlice500ms, which owns sequence timing/LED. */
+#ifndef APRSMSG_DIAG
+/* Ramp REG_48 gain (step +-2, 1 dB) or BK1080 volume (step
+ * +-1, REG_05 base 0x0A10 as set by BK1080_Init when unmuted)
+ * from->to in 2 ms steps, landing exactly on to. */
+static void am_ramp(int8_t from, int8_t to, int8_t step)
+{
+    const bool bcast = step & 1;
+    /* Ranges are exact multiples of step (peak made even). */
+    for (int8_t g = from; g != to; ) {
+        g = (int8_t)(g + step);
+        if (bcast)
+            BK1080_WriteRegister(
+                BK1080_REG_05_SYSTEM_CONFIGURATION2,
+                (uint16_t)(0x0A10u | (uint8_t)g));
+        else
+            BK4819_WriteRegister(BK4819_REG_48, (uint16_t)(
+                (11u << 12) | ((uint16_t)(uint8_t)g << 4) |
+                gEeprom.DAC_GAIN));
+        SYSTEM_DelayMs(2);
+    }
+}
+#endif /* APRSMSG_DIAG */
+
 void APP_AprsEotTone(uint16_t freq)
 {
 #ifdef APRSMSG_DIAG
     (void)freq;   /* diag builds stay silent: counters only */
 #else
 #ifdef ENABLE_FMRADIO
-    /* Only the beep interrupts broadcast audio: mute briefly,
-     * resume after (same as stock AUDIO_PlayBeep). APRS RX itself
-     * has no sound, so nothing else switches audio. */
-    if (gFmRadioMode)
-        BK1080_Mute(true);
+    if (gFmRadioMode && !gMute)
+        am_ramp(15, 0, -1);   /* volume zero: no hard mute cut */
 #endif
-    /* Start muted at zero gain, amp on, then ramp gain up: raising
-     * gains before amp-on and unmuting at full gain popped ("ka")
-     * at the beep start on air. */
-    AUDIO_AudioPathOff();
-    BK4819_WriteRegister(BK4819_REG_48, 11u << 12);  /* gains zero */
-    BK4819_EnterTxMute();
+    AUDIO_AudioPathOn();   /* ensure on; never toggled per tone.
+                            * REG_48 gain is already zero (arm and
+                            * the previous tone's fade leave it so);
+                            * PlayTone enters TX mute itself. */
     BK4819_PlayTone(freq, true);
-    SYSTEM_DelayMs(2);
-    AUDIO_AudioPathOn();
-    SYSTEM_DelayMs(60);
+    SYSTEM_DelayMs(60);    /* stock muted settle, amp already on */
     BK4819_ExitTxMute();
-    for (uint8_t g = 8u; g < 58u; g += 10u) {
-        BK4819_WriteRegister(BK4819_REG_48,
-            (uint16_t)((11u << 12) | ((uint16_t)g << 4) | 8u));
-        SYSTEM_DelayMs(5);
-    }
-    BK4819_WriteRegister(BK4819_REG_48, (11u << 12) | (58u << 4) | 8u);
-    SYSTEM_DelayMs(30);   /* stock SetEOT tone length; ramps flank it */
-    /* Fade the tone out instead of cutting it: abrupt gain/mute/amp
-     * steps popped ("ka da") after the beep on air. Ramp REG_48
-     * gain down over ~25 ms, then stock teardown order/delays
-     * (audio.c): EnterTxMute, 20 ms settle, amp off, 5 ms,
-     * TurnsOffTones_TurnsOnRX, 5 ms. Gains are zeroed while muted
-     * with the amp off, before am_rx_arm turns the amp back on. */
-    for (uint8_t g = 40u; g; g -= 8u) {
-        BK4819_WriteRegister(BK4819_REG_48,
-            (uint16_t)((11u << 12) | ((uint16_t)g << 4) | 8u));
-        SYSTEM_DelayMs(5);
-    }
+    const int8_t peak = (int8_t)(gEeprom.VOLUME_GAIN & ~1u);
+    am_ramp(0, peak, 2);
+    SYSTEM_DelayMs(30);    /* stock SetEOT tone length */
+    am_ramp(peak, 0, -2);
     BK4819_EnterTxMute();
     SYSTEM_DelayMs(20);
-    AUDIO_AudioPathOff();
-    BK4819_WriteRegister(BK4819_REG_48, 11u << 12);  /* gains zero */
-    SYSTEM_DelayMs(5);
     BK4819_TurnsOffTones_TurnsOnRX();
-    SYSTEM_DelayMs(20);
     am_rx_arm();
 #ifdef ENABLE_FMRADIO
-    if (gFmRadioMode)
-        BK1080_Mute(false);   /* broadcast resumes after the tone */
+    if (gFmRadioMode && !gMute)
+        am_ramp(0, 15, 1);   /* broadcast resumes, ramped */
 #endif
 #endif /* APRSMSG_DIAG */
 }
