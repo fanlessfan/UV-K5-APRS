@@ -578,6 +578,12 @@ flash:
 
 version.o: .FORCE
 
+# Feature flags live in this Makefile; without this dependency,
+# toggling a flag (e.g. ENABLE_FLASHLIGHT) left stale objects
+# compiled with the old flags -- action.o kept the flashlight
+# table slot as FUNCTION_NOP while the menu showed FLASH LIGHT.
+$(OBJS): Makefile
+
 $(TARGET): $(OBJS)
 	$(LD) $(LDFLAGS) $^ -o $@ $(LIBS)
 

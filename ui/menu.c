@@ -1211,14 +1211,20 @@ void UI_DisplayMenu(void)
                     BATTERY_VoltsToPercent(gBatteryVoltageAverage)
                 );
 
-                UI_PrintStringSmallNormal(edit, 54, 127, 1);
+                /* FRAME_LINES is 7 (pages 0..6; hardware status
+                 * line is separate), so everything must fit in
+                 * lines 0..6: battery 0, F4HWN/v4.3 big text
+                 * 1..4, Edition 5, BuildId 6. Drawing BuildId
+                 * at line 7 wrote past gFrameBuffer and never
+                 * reached the LCD. */
+                UI_PrintStringSmallNormal(edit, 54, 127, 0);
 
                 #ifdef ENABLE_FEAT_F4HWN
-                    UI_PrintStringSmallNormal(Edition, 54, 127, 6);
+                    UI_PrintStringSmallNormal(Edition, 54, 127, 5);
                 #endif
-                UI_PrintStringSmallNormal(BuildId, 54, 127, 7);
+                UI_PrintStringSmallNormal(BuildId, 54, 127, 6);
 
-                y = 2;
+                y = 1;
             }
 
             // draw the text lines
