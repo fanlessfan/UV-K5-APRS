@@ -47,12 +47,50 @@ void UI_DisplayReleaseKeys(void)
     ST7565_BlitFullScreen();
 }
 
+#ifdef ENABLE_FEAT_F4HWN
+/* Design A (Fei pick 2026-12-17): aprs.world-style A-frame antenna
+ * with concentric waves, 28x21 px, row bitmasks MSB = leftmost.
+ * No F4HWN credit on screen -- that lives in the README. */
+static const uint32_t WelcomeIcon[21] = {
+    0x0007FC00, 0x001C0700, 0x006000C0, 0x00C3F860, 0x010E0E10,
+    0x03180318, 0x02200088, 0x046060C4, 0x0440F044, 0x0440F044,
+    0x00019800, 0x00019800, 0x00030C00, 0x00030C00, 0x00060600,
+    0x00064600, 0x000CE300, 0x000DF300, 0x0018E180, 0x00184180,
+    0x003000C0,
+};
+
+static void UI_DisplayWelcomeDesign(void)
+{
+    /* Icon y 0..20, big K5-APRS pages 3..4, rule + diamond y 43,
+     * spaced version page 6. Framebuffer is 7 pages (56 px). */
+    for (unsigned int y = 0; y < 21; y++)
+        for (unsigned int x = 0; x < 28; x++)
+            if (WelcomeIcon[y] & (1u << (27 - x)))
+                PutPixel((uint8_t)(50 + x), (uint8_t)y, true);
+
+    UI_PrintString("K5-APRS", 0, 127, 3, 8);
+
+    for (unsigned int x = 17; x <= 110; x++)
+        if (x < 61 || x > 66)
+            PutPixel((uint8_t)x, 43, true);
+    PutPixel(64, 41, true);
+    PutPixel(63, 42, true); PutPixel(64, 42, true); PutPixel(65, 42, true);
+    PutPixel(62, 43, true); PutPixel(63, 43, true); PutPixel(64, 43, true);
+    PutPixel(65, 43, true); PutPixel(66, 43, true);
+    PutPixel(63, 44, true); PutPixel(64, 44, true); PutPixel(65, 44, true);
+    PutPixel(64, 45, true);
+
+    UI_PrintStringSmallNormal("v 1 . 0", 0, 127, 6);
+}
+#endif
+
 void UI_DisplayWelcome(void)
 {
+#ifndef ENABLE_FEAT_F4HWN
     char WelcomeString0[16];
     char WelcomeString1[16];
     char WelcomeString2[16];
-    char WelcomeString3[20];
+#endif
 
     memset(gStatusLine,  0, sizeof(gStatusLine));
 
@@ -64,13 +102,21 @@ void UI_DisplayWelcome(void)
 #ifdef ENABLE_FEAT_F4HWN
     ST7565_BlitStatusLine();
     ST7565_BlitFullScreen();
-    
+
     if (gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_NONE || gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_SOUND) {
         ST7565_FillScreen(0x00);
+    } else {
+        /* Design A replaces the custom-message/voltage welcome
+         * text in every non-blank POnMsg mode. */
+        UI_DisplayWelcomeDesign();
+        ST7565_BlitFullScreen();
+        #ifdef ENABLE_FEAT_F4HWN_SCREENSHOT
+            getScreenShot(true);
+        #endif
+    }
 #else
-    if (gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_NONE || gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_FULL_SCREEN) {
+    if (gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_NONE || gEeprom.POWER_ON_DISPLAY_MODE_FULL_SCREEN) {
         ST7565_FillScreen(0xFF);
-#endif
     } else {
         memset(WelcomeString0, 0, sizeof(WelcomeString0));
         memset(WelcomeString1, 0, sizeof(WelcomeString1));
@@ -88,122 +134,18 @@ void UI_DisplayWelcome(void)
             strcpy(WelcomeString0, "VOLTAGE");
             strcpy(WelcomeString1, WelcomeString2);
         }
-        else if(gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_ALL)
-        {
-            if(strlen(WelcomeString0) == 0 && strlen(WelcomeString1) == 0)
-            {
-                strcpy(WelcomeString0, "WELCOME");
-                strcpy(WelcomeString1, WelcomeString2);
-            }
-            else if(strlen(WelcomeString0) == 0 || strlen(WelcomeString1) == 0)
-            {
-                if(strlen(WelcomeString0) == 0)
-                {
-                    strcpy(WelcomeString0, WelcomeString1);
-                }
-                strcpy(WelcomeString1, WelcomeString2);
-            }
-        }
         else if(gEeprom.POWER_ON_DISPLAY_MODE == POWER_ON_DISPLAY_MODE_MESSAGE)
         {
             if(strlen(WelcomeString0) == 0)
-            {
                 strcpy(WelcomeString0, "WELCOME");
-            }
-
             if(strlen(WelcomeString1) == 0)
-            {
                 strcpy(WelcomeString1, "BIENVENUE");
-            }
         }
 
         UI_PrintString(WelcomeString0, 0, 127, 0, 10);
         UI_PrintString(WelcomeString1, 0, 127, 2, 10);
-
-#ifdef ENABLE_FEAT_F4HWN
-        /* Normal (non-inverted) branding, small font (7 px/char):
-         * "K5-APRS" 49 px, "v1.0" 28 px, Edition
-         * "F4HWN v4.3 base" 105 px -- all fit the 128 px width
-         * centered. The old inverted band (x 18..109) was
-         * narrower than the version text and overflowed. */
-        UI_PrintStringSmallNormal("K5-APRS", 0, 127, 4);
-        UI_PrintStringSmallNormal("v1.0", 0, 127, 5);
-
-        sprintf(WelcomeString3, "%s", Edition);
-        UI_PrintStringSmallNormal(WelcomeString3, 0, 127, 6);
-
-        /*
-        #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
-            #if ENABLE_FEAT_F4HWN_RESCUE_OPS > 1
-                UI_PrintStringSmallNormal(Edition, 18, 0, 6);
-                if(gEeprom.MENU_LOCK == true) {
-                    memcpy(gFrameBuffer[6] + 103, BITMAP_Ready, sizeof(BITMAP_Ready));
-                }
-                else
-                {
-                    memcpy(gFrameBuffer[6] + 103, BITMAP_NotReady, sizeof(BITMAP_NotReady));                    
-                }
-            #else
-                UI_PrintStringSmallNormal(Edition, 18, 0, 5);
-                memcpy(gFrameBuffer[5] + 103, BITMAP_Ready, sizeof(BITMAP_Ready));
-                
-                #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
-                    UI_PrintStringSmallNormal("RescueOps", 18, 0, 6);
-                    if(gEeprom.MENU_LOCK == true) {
-                        memcpy(gFrameBuffer[6] + 103, BITMAP_Ready, sizeof(BITMAP_Ready));
-                    }
-                    else
-                    {
-                        memcpy(gFrameBuffer[6] + 103, BITMAP_NotReady, sizeof(BITMAP_NotReady));
-                    }
-                #endif
-            #endif
-        #else
-            UI_PrintStringSmallNormal(Edition, 18, 0, 6);
-            memcpy(gFrameBuffer[6] + 103, BITMAP_Ready, sizeof(BITMAP_Ready));                    
-        #endif
-        */
-
-        /*
-        #ifdef ENABLE_SPECTRUM
-            #ifdef ENABLE_FMRADIO
-                    UI_PrintStringSmallNormal(Based, 0, 127, 5);
-                    UI_PrintStringSmallNormal(Credits, 0, 127, 6);
-            #else
-                    UI_PrintStringSmallNormal("Bandscope  ", 0, 127, 5);
-                    memcpy(gFrameBuffer[5] + 95, BITMAP_Ready, sizeof(BITMAP_Ready));
-
-                    #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
-                        UI_PrintStringSmallNormal("RescueOps  ", 0, 127, 6);
-                        if(gEeprom.MENU_LOCK == true) {
-                            memcpy(gFrameBuffer[6] + 95, BITMAP_Ready, sizeof(BITMAP_Ready));
-                        }
-                    #else
-                        UI_PrintStringSmallNormal("Broadcast  ", 0, 127, 6);
-                    #endif
-            #endif
-        #else
-            #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
-                UI_PrintStringSmallNormal("RescueOps  ", 0, 127, 5);
-                if(gEeprom.MENU_LOCK == true) {
-                    memcpy(gFrameBuffer[5] + 95, BITMAP_Ready, sizeof(BITMAP_Ready));
-                }
-            #else
-                UI_PrintStringSmallNormal("Bandscope  ", 0, 127, 5);
-            #endif
-            UI_PrintStringSmallNormal("Broadcast  ", 0, 127, 6);
-            memcpy(gFrameBuffer[6] + 95, BITMAP_Ready, sizeof(BITMAP_Ready));
-        #endif
-        */
-#else
         UI_PrintStringSmallNormal(Version, 0, 127, 6);
-#endif
-
-        //ST7565_BlitStatusLine();  // blank status line : I think it's useless
         ST7565_BlitFullScreen();
-
-        #ifdef ENABLE_FEAT_F4HWN_SCREENSHOT
-            getScreenShot(true);
-        #endif
     }
+#endif
 }

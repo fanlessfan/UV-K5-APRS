@@ -274,6 +274,16 @@ static bool am_persist_decode(uint8_t v, uint8_t *prev)
     return true;
 }
 
+/* Boot into APRS when it was persisted, or by default on a
+ * fresh/factory radio (no valid APRS profile in EEPROM yet --
+ * factory reset wipes the profile holes). A valid profile with
+ * persist cleared means the user chose FM: stay in FM. */
+static bool am_boot_into_aprs(uint8_t persist, bool profileValid)
+{
+    uint8_t prev;
+    return !profileValid || am_persist_decode(persist, &prev);
+}
+
 static char *am_put2(char *o, uint8_t v)
 {
     if (v > 99u) v = 99u;   /* never render a 3-digit/garbage number */
@@ -842,6 +852,7 @@ static void am_ee_write(const uint8_t *buf)
 }
 
 static uint8_t am_persist;   /* profile pad byte, 0 = not persisted */
+static bool am_profile_loaded;  /* valid profile found in EEPROM */
 
 static void am_load(am_profile_t *p)
 {
@@ -851,6 +862,7 @@ static void am_load(am_profile_t *p)
     for (uint8_t i = 0; i < AM_EE_LEN - 1u; i++) ck = (uint8_t)(ck + b[i]);
     am_defaults(p);
     am_persist = 0;
+    am_profile_loaded = false;
     if (b[0] != 'A' || b[1] != 'M' || b[2] != 1 || ck != b[AM_EE_LEN - 1u])
         return;
     am_persist = b[78];
@@ -861,6 +873,7 @@ static void am_load(am_profile_t *p)
     p->num = am_clamp_num(b[22]);    p->msgLen = b[23];
     if (p->msgLen <= AM_MSG_MAX) memcpy(p->msg, b + 24, p->msgLen);
     if (!am_profile_valid(p)) { am_defaults(p); am_persist = 0; }
+    else am_profile_loaded = true;
 }
 
 static void am_save(const am_profile_t *p)
@@ -879,6 +892,7 @@ static void am_save(const am_profile_t *p)
     for (uint8_t i = 0; i < AM_EE_LEN - 1u; i++) ck = (uint8_t)(ck + b[i]);
     b[AM_EE_LEN - 1u] = ck;
     am_ee_write(b);
+    am_profile_loaded = true;
 }
 
 /* ms clock from the SysTick ISR counter (10 ms ticks, scheduler.c).
@@ -1931,14 +1945,17 @@ void APP_RequestAprsMsg(unsigned prevModulation)
         am_prevMod = (ModulationMode_t)prevModulation;
     am_pending = true;
 }
-/* Boot: if APRS mode was persisted, queue entry (main loop runs it
- * via APP_RunAprsMsg, landing on the APRS main screen listening).
- * Factory reset wipes the profile holes, so this stays off then. */
+/* Boot: queue APRS entry (main loop runs it via APP_RunAprsMsg,
+ * landing on the APRS main screen listening) when APRS was
+ * persisted, or by default on a fresh/factory radio with no
+ * valid profile yet. Choosing FM in MENU saves a valid profile
+ * with persist cleared, so that choice sticks across reboots. */
 void APP_AprsBootCheck(void)
 {
-    uint8_t prev;
+    uint8_t prev = 0;
     am_ensure_loaded();
-    if (am_persist_decode(am_persist, &prev)) {
+    if (am_boot_into_aprs(am_persist, am_profile_loaded)) {
+        am_persist_decode(am_persist, &prev);
         am_prevMod = (ModulationMode_t)prev;
         /* Menu/screen read Modulation: mark APRS now so they agree
          * before entry runs, and am_enter keeps am_prevMod. */

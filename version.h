@@ -22,7 +22,3 @@ extern const char UART_Version[];
 extern const char BuildId[];
 
 #endif
-
-#ifdef ENABLE_FEAT_F4HWN
-extern const char Edition[];
-#endif

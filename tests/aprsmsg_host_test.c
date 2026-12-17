@@ -275,6 +275,15 @@ int main(void)
         CHECK(!am_persist_decode(0, &prev));
         CHECK(!am_persist_decode(0xFF, &prev));
         CHECK(!am_persist_decode(0xA3, &prev));
+
+        /* default mode APRS: fresh/factory (no valid profile)
+         * boots APRS; persisted APRS boots APRS; valid profile
+         * with persist cleared = user chose FM, stays FM */
+        CHECK(am_boot_into_aprs(0, false));
+        CHECK(am_boot_into_aprs(0xFF, false));
+        CHECK(am_boot_into_aprs(am_persist_encode(0), true));
+        CHECK(!am_boot_into_aprs(0, true));
+        CHECK(!am_boot_into_aprs(0xFF, true));
     }
 
     /* main-screen lines (pages 3-6): every builder stays within

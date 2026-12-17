@@ -989,12 +989,24 @@ void UI_DisplayMenu(void)
 
         case MENU_VOL:
 #ifdef ENABLE_FEAT_F4HWN
-            /* 4 lines forces the small font in the generic
-             * renderer; value pane is x 50..127 (77 px), small
-             * font is 7 px/char, so every line must be <= 11
-             * chars. Big-font "APRS v1.0" and small-font Edition
-             * "F4HWN v4.3 base" (105 px) both overflowed. */
-            strcpy(String, "K5-APRS\nv1.0\n\nF4HWN base");
+            /* Design A SysInf (Fei pick 2026-12-17): no icon, no
+             * battery (status bar has it), no F4HWN credit
+             * (README). Value pane x 50..127: big K5-APRS pages
+             * 1..2, rule + diamond y 28, v1.0 page 4, build ID
+             * page 5. Drawn directly; generic renderer skipped. */
+            UI_PrintString("K5-APRS", menu_item_x1, menu_item_x2, 1, 8);
+            for (unsigned int x = 56; x <= 120; x++)
+                if (x < 86 || x > 91)
+                    PutPixel((uint8_t)x, 28, true);
+            PutPixel(88, 26, true);
+            PutPixel(87, 27, true); PutPixel(88, 27, true); PutPixel(89, 27, true);
+            PutPixel(86, 28, true); PutPixel(87, 28, true); PutPixel(88, 28, true);
+            PutPixel(89, 28, true); PutPixel(90, 28, true); PutPixel(91, 28, true);
+            PutPixel(87, 29, true); PutPixel(88, 29, true); PutPixel(89, 29, true);
+            PutPixel(88, 30, true);
+            UI_PrintStringSmallNormal("v1.0", menu_item_x1, menu_item_x2, 4);
+            UI_PrintStringSmallNormal(BuildId, menu_item_x1, menu_item_x2, 5);
+            already_printed = true;
 #else
             sprintf(String, "%u.%02uV\n%u%%",
                 gBatteryVoltageAverage / 100, gBatteryVoltageAverage % 100,
@@ -1204,27 +1216,6 @@ void UI_DisplayMenu(void)
             */
 
             y = (small ? 3 : 2) - (lines / 2); 
-
-            // only for SysInf
-            if(UI_MENU_GetCurrentMenuId() == MENU_VOL)
-            {
-                sprintf(edit, "%u.%02uV %u%%",
-                    gBatteryVoltageAverage / 100, gBatteryVoltageAverage % 100,
-                    BATTERY_VoltsToPercent(gBatteryVoltageAverage)
-                );
-
-                /* FRAME_LINES is 7 (pages 0..6; hardware status
-                 * line is separate), so everything must fit in
-                 * lines 0..6: battery 0, small-font String lines
-                 * 1..4 (K5-APRS / v1.0 / blank / F4HWN base),
-                 * blank 5, BuildId 6. Drawing BuildId at line 7
-                 * wrote past gFrameBuffer and never reached the
-                 * LCD. */
-                UI_PrintStringSmallNormal(edit, 50, 127, 0);
-                UI_PrintStringSmallNormal(BuildId, 50, 127, 6);
-
-                y = 1;
-            }
 
             // draw the text lines
             for (i = 0; i < len && lines > 0; lines--)

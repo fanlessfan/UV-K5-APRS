@@ -84,12 +84,17 @@ personal agent — design, implementation, host tests).
 
 - FM voice as in F4HWN Broadcast edition, big frequency display,
   K5Viewer screenshot mirror over UART, CHIRP/k5prog support.
-- **Flashlight restored** — assign FLASH LIGHT to a side key
-  (F1Shrt/F1Long/F2Shrt/F2Long); each press cycles
-  OFF → ON → BLINK → SOS → OFF, in FM, APRS, broadcast and inbox.
-- **SysInf** menu shows UV-K5-APRS v1.0, battery, F4HWN v4.3 base credit, and
-  the git **build ID** (short commit hash) — quote it in bug
-  reports.
+- **Flashlight** — **F1Long by default** on a fresh/factory
+  radio (existing side-key assignments are kept on upgrade);
+  assignable to any side key (F1Shrt/F1Long/F2Shrt/F2Long).
+  Each press cycles OFF → ON → BLINK → SOS → OFF, in FM, APRS,
+  broadcast and inbox.
+- **Default mode APRS** — a fresh/factory radio boots into APRS
+  mode. Choosing FM in MENU sticks across reboots.
+- **Welcome / SysInf** — K5-APRS v1.0 design with aprs.world-style
+  antenna icon on the welcome screen; SysInf shows K5-APRS,
+  v1.0 and the git **build ID** (short commit hash) — quote it
+  in bug reports.
 
 ## Traded away for APRS room
 
