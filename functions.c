@@ -94,6 +94,12 @@ void FUNCTION_Foreground(const FUNCTION_Type_t PreviousFunction)
 #endif
 
     if (PreviousFunction == FUNCTION_TRANSMIT) {
+        /* Red = TX: never carry it into foreground. End-of-TX
+         * normally clears it via RADIO_SetupRegisters, but the
+         * RTTE/flag paths reach here without that call, and Fei
+         * saw red stuck on with no reception (2026-12-17). APRS
+         * unread flash re-drives it from its 10 ms task. */
+        BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
         ST7565_FixInterfGlitch();
         gVFO_RSSI_bar_level[0] = 0;
         gVFO_RSSI_bar_level[1] = 0;

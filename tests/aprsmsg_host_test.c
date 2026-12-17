@@ -351,6 +351,27 @@ int main(void)
     CHECK(am_key_press_edge(99, 10, 99));    /* other key */
     CHECK(!am_key_press_edge(10, 10, 99));   /* held repeat no edge */
 
+    /* Red LED: TX solid overrides all; green RX overrides the
+     * unread flash; unread flashes 200 ms per 2 s; read = off. */
+    CHECK(am_led_red(true, false, false, 1000));    /* TX solid */
+    CHECK(am_led_red(true, true, true, 1000));      /* TX > green */
+    CHECK(!am_led_red(false, true, true, 0));       /* green > flash */
+    CHECK(am_led_red(false, false, true, 0));       /* flash on */
+    CHECK(am_led_red(false, false, true, 199));
+    CHECK(!am_led_red(false, false, true, 200));    /* flash off */
+    CHECK(!am_led_red(false, false, true, 1999));
+    CHECK(am_led_red(false, false, true, 2000));    /* next period */
+    CHECK(!am_led_red(false, false, false, 0));     /* all read */
+    {
+        am_inbox_t b2; memset(&b2, 0, sizeof(b2));
+        CHECK(!am_inbox_any_unread(&b2));
+        b2.count = 2; b2.head = 2;
+        b2.m[0].unread = 0; b2.m[1].unread = 1;
+        CHECK(am_inbox_any_unread(&b2));
+        am_inbox_mark_read_at(&b2, 0);
+        CHECK(!am_inbox_any_unread(&b2));
+    }
+
     printf("aprsmsg host tests: %d checks passed\n", checks);
     return 0;
 }

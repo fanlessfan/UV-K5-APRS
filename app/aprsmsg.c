@@ -16,8 +16,10 @@
  * auto-acked once the channel settles; the same sender+number is acked
  * at most once a minute and auto-acks are rate limited to one per 10 s
  * (deferred, not dropped). Own frames heard back are ignored. Invalid
- * or incomplete profile never transmits. LEDs: red = TX, green = RX
- * frame reception, nothing else.
+ * or incomplete profile never transmits. LEDs: red solid = TX, green
+ * = RX frame reception, red slow flash (200 ms / 2 s) = unread inbox
+ * message (Fei 2026-12-17, superseding red=TX-only); TX and green
+ * override the flash, and the flash stops when all messages are read.
  *
  * Modem, different from the K1 (which samples AF on an ADC pin the K5
  * does not have): TX is true Bell 202 AFSK from the BK4819 tone
@@ -566,6 +568,26 @@ static void am_inbox_mark_read_at(am_inbox_t *b, uint8_t idx)
 {
     if (idx < b->count)
         b->m[(b->head - 1u - idx) & (AM_INBOX_N - 1u)].unread = 0;
+}
+static bool am_inbox_any_unread(const am_inbox_t *b)
+{
+    for (uint8_t i = 0; i < b->count; i++)
+        if (am_inbox_at(b, i)->unread) return true;
+    return false;
+}
+
+/* Red LED arbitration (Fei 2026-12-17): solid = TX, slow flash
+ * 200 ms on / 1.8 s off = unread inbox message, green RX (incl.
+ * the SetEOT green blink) overrides the flash, otherwise off.
+ * Pure so the priority/phase is host-tested; am_step drives the
+ * GPIO from it every 10 ms. */
+#define AM_LED_FLASH_PERIOD_MS 2000u
+#define AM_LED_FLASH_ON_MS      200u
+static bool am_led_red(bool tx, bool green, bool unread, uint32_t now)
+{
+    if (tx) return true;
+    if (green || !unread) return false;
+    return (now % AM_LED_FLASH_PERIOD_MS) < AM_LED_FLASH_ON_MS;
 }
 
 static bool am_addressee_is_us(const am_profile_t *p, const uint8_t *a)
@@ -1784,6 +1806,8 @@ static int8_t am_pending_edit = -1;
 static bool am_pending_inbox;
 static ModulationMode_t am_prevMod = MODULATION_FM;
 static uint8_t am_greenHold, am_busySlots;
+static bool am_redOn;          /* last red state we drove */
+static uint8_t am_redResync;   /* steps until forced re-drive */
 
 static void am_redraw(void) { gUpdateDisplay = true; gUpdateStatus = true; }
 static void am_ensure_loaded(void)
@@ -1887,6 +1911,8 @@ void APP_AprsExit(void)
     BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
     BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
     am_greenHold = am_busySlots = 0;
+    am_redOn = false;   /* unread flash stops outside APRS mode */
+    am_redResync = 0;
     gRxVfo->Modulation = am_prevMod;
     gRxVfo->freq_config_RX.CodeType = am_snapRxCode;
     gRxVfo->freq_config_TX.CodeType = am_snapTxCode;
@@ -1969,6 +1995,28 @@ static void am_step(bool txDefer)
             BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
     }
     am_house(s, busy || txDefer);
+    /* Red LED: TX solid / unread slow flash / off (am_led_red).
+     * Driven from here every 10 ms (background task and modal
+     * loops both call am_step), after am_house so a TX burst in
+     * this step has already unkeyed. Write on change, plus a
+     * forced re-drive every ~1 s: Fei saw red stuck on with no
+     * reception, and no code path leaves it on (every red-on in
+     * am_transmit/FUNCTION_Transmit is paired with red-off in
+     * teardown/RADIO_SetupRegisters), so a latch from outside
+     * these paths is bounded to 1 s instead of sticking. */
+    {
+        bool want = am_led_red(
+            gCurrentFunction == FUNCTION_TRANSMIT,
+            am_greenHold != 0 || RxBlinkLed == 2,
+            am_inbox_any_unread(&s->inbox), am_now_ms());
+        if (want != am_redOn || !am_redResync) {
+            BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, want);
+            am_redOn = want;
+            am_redResync = 100u;   /* 100 steps x 10 ms */
+        } else {
+            am_redResync--;
+        }
+    }
 #ifdef ENABLE_FMRADIO
     /* Broadcast scan tuning turns the speaker amp off between
      * steps; APRS RX state is amp on + gains zero, so hold it on
