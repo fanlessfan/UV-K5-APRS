@@ -644,6 +644,74 @@ static char am_multitap(uint8_t key, uint8_t pos, uint8_t mode)
     return c;
 }
 
+/* Multi-tap state machine (pure, host-tested): quick repeat of the
+ * same key cycles its letters, 800 ms after release the character
+ * settles, holding a press 400 ms turns it into the digit.
+ * Every press -- first or cycle -- restarts the hold timer: the
+ * cycle branch originally left keyDownAt at the first press, so
+ * the second tap was already >400 ms old and instantly converted
+ * B to '2' (Fei 2026-12-17, # reply editor). */
+#define AM_TAP_LONG_MS   400u
+#define AM_TAP_SETTLE_MS 800u
+typedef struct {
+    bool     pend, longFired;
+    uint8_t  key, pos;
+    uint32_t pendAt, keyDownAt;
+} am_tap_t;
+enum { AM_TAP_NONE, AM_TAP_INSERT, AM_TAP_CYCLE,
+       AM_TAP_LONG, AM_TAP_SETTLED };
+
+static bool am_tap_is_cycle(const am_tap_t *t, uint8_t key, uint8_t mode)
+{
+    return t->pend && t->key == key && mode != 2;
+}
+/* Press: returns INSERT/CYCLE and the character in *out. Caller
+ * checks am_tap_is_cycle + room first: a full editor must not
+ * mutate the tap state for a press it cannot insert. */
+static uint8_t am_tap_press(am_tap_t *t, uint8_t key, uint8_t mode,
+                            uint32_t now, char *out)
+{
+    uint8_t act = AM_TAP_INSERT;
+    if (am_tap_is_cycle(t, key, mode)) {
+        t->pos = (uint8_t)((t->pos + 1u) % am_keymap_len(key));
+        act = AM_TAP_CYCLE;
+    } else {
+        t->pend = mode != 2;
+        t->key = key;
+        t->pos = 0;
+    }
+    t->pendAt = now;
+    t->keyDownAt = now;      /* hold timer per press, not per char */
+    t->longFired = false;
+    *out = am_multitap(key, t->pos, mode);
+    return act;
+}
+static void am_tap_release(am_tap_t *t, uint32_t now)
+{
+    if (t->pend && !t->longFired)
+        t->pendAt = now;    /* settle timer runs from release */
+}
+/* Tick from the editor loop: LONG = replace char with digit in
+ * *out, SETTLED = pending char committed (redraw only). */
+static uint8_t am_tap_tick(am_tap_t *t, bool held, uint32_t now,
+                           char *out)
+{
+    if (!t->pend) return AM_TAP_NONE;
+    if (held && !t->longFired &&
+        (int32_t)(now - t->keyDownAt) >= (int32_t)AM_TAP_LONG_MS) {
+        t->pend = false;
+        t->longFired = true;
+        *out = (char)('0' + t->key);
+        return AM_TAP_LONG;
+    }
+    if (!held &&
+        (int32_t)(now - t->pendAt) >= (int32_t)AM_TAP_SETTLE_MS) {
+        t->pend = false;
+        return AM_TAP_SETTLED;
+    }
+    return AM_TAP_NONE;
+}
+
 #ifndef APRSMSG_HOST_TEST
 /* ================= platform ================= */
 
@@ -1050,9 +1118,8 @@ typedef struct {
     /* editor */
     char         edit[AM_MSG_MAX];
     uint8_t      editLen, editMax, cursor, mode;
-    uint8_t      pendKey, pendPos;
-    uint32_t     pendAt, keyDownAt;
-    bool         pend, longFired, editDone;
+    am_tap_t     tap;
+    bool         editDone;
     am_profile_t backup;
     char         note[19];
 } am_state_t;
@@ -1116,7 +1183,7 @@ static void am_draw(am_state_t *s)
         am_line(0, buf);
         am_text_rows(1, s->edit, s->editLen);
         /* cursor underline */
-        uint8_t cur = s->pend ? s->pendPos : s->cursor;
+        uint8_t cur = s->tap.pend ? s->tap.pos : s->cursor;
         if (cur > s->editLen) cur = s->editLen;
         uint8_t cx = (uint8_t)((cur % 18u) * 7u);
         uint8_t cy = (uint8_t)(1u + cur / 18u);
@@ -1516,7 +1583,7 @@ static void am_edit_open(am_state_t *s)
     s->backup = s->p;
     s->editDone = false;
     s->note[0] = 0;
-    s->pend = false;
+    s->tap.pend = false;
     s->cursor = 0;
     if (s->item == AM_ITEM_MSG) {
         memcpy(s->edit, s->p.msg, s->p.msgLen);
@@ -1567,8 +1634,7 @@ static bool am_edit_commit(am_state_t *s)
 static void am_edit_key(am_state_t *s, KEY_Code_t key, bool pressed, uint32_t now)
 {
     if (!pressed) {
-        if (s->pend && !s->longFired)
-            s->pendAt = now;    /* settle timer runs from release */
+        am_tap_release(&s->tap, now);
         return;
     }
     s->note[0] = 0;
@@ -1588,7 +1654,7 @@ static void am_edit_key(am_state_t *s, KEY_Code_t key, bool pressed, uint32_t no
         return;
     }
     if (key == KEY_F) {                     /* backspace */
-        s->pend = false;
+        s->tap.pend = false;
         if (s->cursor > 0) {
             memmove(s->edit + s->cursor - 1, s->edit + s->cursor,
                     (size_t)(s->editLen - s->cursor));
@@ -1599,7 +1665,7 @@ static void am_edit_key(am_state_t *s, KEY_Code_t key, bool pressed, uint32_t no
         return;
     }
     if (key == KEY_UP || key == KEY_DOWN) {
-        s->pend = false;
+        s->tap.pend = false;
         if (key == KEY_UP)
             s->cursor = s->cursor ? (uint8_t)(s->cursor - 1u) : s->editLen;
         else
@@ -1609,26 +1675,20 @@ static void am_edit_key(am_state_t *s, KEY_Code_t key, bool pressed, uint32_t no
     }
     if (key > KEY_9) return;
     if (s->item != AM_ITEM_MSG && key == KEY_0) return;  /* no space in call */
-    if (s->pend && s->pendKey == (uint8_t)key && s->mode != 2) {
-        uint8_t pos = (uint8_t)((s->pendPos + 1u) % am_keymap_len((uint8_t)key));
-        s->pendPos = pos;
-        s->edit[s->cursor - 1u] = am_multitap((uint8_t)key, pos, s->mode);
-        s->pendAt = now;
-        s->dirty = true;
+    if (!am_tap_is_cycle(&s->tap, (uint8_t)key, s->mode) &&
+        s->editLen >= s->editMax)
         return;
+    char c;
+    if (am_tap_press(&s->tap, (uint8_t)key, s->mode, now, &c) ==
+        AM_TAP_CYCLE) {
+        s->edit[s->cursor - 1u] = c;
+    } else {
+        memmove(s->edit + s->cursor + 1, s->edit + s->cursor,
+                (size_t)(s->editLen - s->cursor));
+        s->edit[s->cursor] = c;
+        s->cursor++;
+        s->editLen++;
     }
-    if (s->editLen >= s->editMax) return;
-    memmove(s->edit + s->cursor + 1, s->edit + s->cursor,
-            (size_t)(s->editLen - s->cursor));
-    s->edit[s->cursor] = am_multitap((uint8_t)key, 0, s->mode);
-    s->cursor++;
-    s->editLen++;
-    s->pend = s->mode != 2;
-    s->pendKey = (uint8_t)key;
-    s->pendPos = 0;
-    s->pendAt = now;
-    s->longFired = false;
-    s->keyDownAt = now;
     s->dirty = true;
 }
 
@@ -2089,19 +2149,13 @@ static void am_editor_loop(am_state_t *s)
             else am_edit_key(s, held, false, now);
             held = key;
         }
-        if (s->pend) {
-            if (held != KEY_INVALID && !s->longFired &&
-                (int32_t)(now - s->keyDownAt) >= 400) {
-                s->edit[s->cursor - 1u] = (char)('0' + s->pendKey);
-                s->pend = false;
-                s->longFired = true;
-                s->dirty = true;
-            } else if (held == KEY_INVALID &&
-                       (int32_t)(now - s->pendAt) >= 800) {
-                s->pend = false;
-                s->dirty = true;
-            }
-        }
+        char tapc;
+        uint8_t tapact = am_tap_tick(&s->tap, held != KEY_INVALID,
+                                     now, &tapc);
+        if (tapact == AM_TAP_LONG)
+            s->edit[s->cursor - 1u] = tapc;
+        if (tapact != AM_TAP_NONE)
+            s->dirty = true;
         if (s->dirty) am_draw(s);
         SYSTEM_DelayMs(10);
     }

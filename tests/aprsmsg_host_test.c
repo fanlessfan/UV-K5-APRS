@@ -127,6 +127,45 @@ int main(void)
     CHECK(am_multitap(2, 0, 1) == 'a');
     CHECK(am_multitap(5, 0, 2) == '5');
 
+    /* multi-tap sequences: 2,2 cycles A->B (not digit: the hold
+     * timer restarts on the cycle press, Fei 2026-12-17), 2,2,2,2
+     * wraps A B C 2 A, settle after 800 ms commits, a different
+     * key inserts, holding one press 400 ms gives the digit. */
+    {
+        am_tap_t t = {0};
+        char c;
+        CHECK(am_tap_press(&t, 2, 0, 0, &c) == AM_TAP_INSERT && c == 'A');
+        am_tap_release(&t, 100);
+        CHECK(am_tap_press(&t, 2, 0, 500, &c) == AM_TAP_CYCLE && c == 'B');
+        /* held 399 ms into the second press: still B, no digit */
+        CHECK(am_tap_tick(&t, true, 899, &c) == AM_TAP_NONE);
+        am_tap_release(&t, 900);
+        CHECK(am_tap_press(&t, 2, 0, 1000, &c) == AM_TAP_CYCLE && c == 'C');
+        am_tap_release(&t, 1100);
+        CHECK(am_tap_press(&t, 2, 0, 1200, &c) == AM_TAP_CYCLE && c == '2');
+        am_tap_release(&t, 1300);
+        CHECK(am_tap_press(&t, 2, 0, 1400, &c) == AM_TAP_CYCLE && c == 'A');
+        am_tap_release(&t, 1500);
+        /* settle: 800 ms after release commits, next 2 inserts */
+        CHECK(am_tap_tick(&t, false, 2299, &c) == AM_TAP_NONE);
+        CHECK(am_tap_tick(&t, false, 2300, &c) == AM_TAP_SETTLED);
+        CHECK(am_tap_press(&t, 2, 0, 2400, &c) == AM_TAP_INSERT && c == 'A');
+        am_tap_release(&t, 2500);
+        /* different key inserts its first letter immediately */
+        CHECK(am_tap_press(&t, 3, 0, 2600, &c) == AM_TAP_INSERT && c == 'D');
+        /* holding that press 400 ms converts to the digit, once */
+        CHECK(am_tap_tick(&t, true, 2999, &c) == AM_TAP_NONE);
+        CHECK(am_tap_tick(&t, true, 3000, &c) == AM_TAP_LONG && c == '3');
+        CHECK(am_tap_tick(&t, true, 3400, &c) == AM_TAP_NONE);
+        am_tap_release(&t, 3500);
+        CHECK(am_tap_press(&t, 3, 0, 3600, &c) == AM_TAP_INSERT && c == 'D');
+        am_tap_release(&t, 3700);
+        /* 123 mode: digit inserts, never cycles */
+        CHECK(am_tap_press(&t, 2, 2, 3800, &c) == AM_TAP_INSERT && c == '2');
+        am_tap_release(&t, 3900);
+        CHECK(am_tap_press(&t, 2, 2, 4000, &c) == AM_TAP_INSERT && c == '2');
+    }
+
     /* retry state machine: send at t=0, retryAt=30 s, giveUp=135 s */
     CHECK(am_retry_decision(0, 30000, 135000, 1, false) == AM_RETRY_NONE);
     CHECK(am_retry_decision(29999, 30000, 135000, 1, false) == AM_RETRY_NONE);
