@@ -203,17 +203,22 @@ int main(void)
         /* dup of stored still dup when full */
         m.num = 7; memcpy(m.text, "HELLO", 5); m.textLen = 5;
         CHECK(am_inbox_push(&box, &m) == AM_IN_DUP);
-        /* viewing marks read: next overwrites oldest (HELLO) */
-        am_inbox_mark_read(&box);
+        /* only displayed counts read: marking newest read does
+         * not defeat reject while oldest is still unread */
+        am_inbox_mark_read_at(&box, 0);
+        m.num = 51; m.text[0] = 'Y'; m.textLen = 1;
+        CHECK(am_inbox_push(&box, &m) == AM_IN_REJ);
+        /* viewing oldest marks it read: next overwrites it */
+        am_inbox_mark_read_at(&box, AM_INBOX_N - 1);
         m.num = 51; m.text[0] = 'Y'; m.textLen = 1;
         CHECK(am_inbox_push(&box, &m) == AM_IN_STORED);
         CHECK(strcmp(am_inbox_at(&box, 0)->text, "Y") == 0);
         CHECK(am_inbox_at(&box, AM_INBOX_N - 1)->num == 8);
         /* wrap: many pushes keep newest-first order */
-        am_inbox_mark_read(&box);
         for (uint8_t i = 0; i < 20; i++) {
             m.num = (uint8_t)(60 + i); m.text[0] = (char)('a' + i % 26);
-            m.textLen = 1; am_inbox_mark_read(&box);
+            m.textLen = 1;
+            am_inbox_mark_read_at(&box, AM_INBOX_N - 1);
             CHECK(am_inbox_push(&box, &m) == AM_IN_STORED);
         }
         CHECK(am_inbox_at(&box, 0)->num == 79);

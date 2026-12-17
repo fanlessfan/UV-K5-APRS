@@ -507,7 +507,8 @@ typedef struct {
 } am_rx_t;
 
 /* Multi-message inbox ring (RAM only), newest first by index.
- * Unread rule like K1/D75: viewing the list marks all read; if
+ * Unread rule like K1/D75: only the message actually displayed
+ * counts read (full-screen inbox shows one at a time); if
  * the ring is full and the oldest slot is still unread, a new
  * numbered message is rejected (rejNN, not stored, no alert)
  * and an unnumbered one silently ignored. Otherwise the oldest
@@ -557,9 +558,14 @@ static uint8_t am_inbox_push(am_inbox_t *b, const am_rx_t *r)
     if (b->count < AM_INBOX_N) b->count++;
     return AM_IN_STORED;
 }
-static void am_inbox_mark_read(am_inbox_t *b)
+/* Mark only the displayed message read: opening the inbox or an
+ * arrival while it is open must not mark unseen messages read,
+ * or the full+oldest-unread reject rule is defeated (Fei
+ * 2026-12-17: 20 messages all ACKed, never rejected). */
+static void am_inbox_mark_read_at(am_inbox_t *b, uint8_t idx)
 {
-    for (uint8_t i = 0; i < AM_INBOX_N; i++) b->m[i].unread = 0;
+    if (idx < b->count)
+        b->m[(b->head - 1u - idx) & (AM_INBOX_N - 1u)].unread = 0;
 }
 
 static bool am_addressee_is_us(const am_profile_t *p, const uint8_t *a)
@@ -1405,8 +1411,12 @@ static void am_on_rx(am_state_t *s, const am_rx_t *r)
     uint8_t in = am_inbox_push(&s->inbox, r);
     bool dup = in != AM_IN_STORED;
     if (in == AM_IN_IGNORE) return;   /* full+unread, unnumbered */
-    if (!dup && s->inboxView)
-        am_inbox_mark_read(&s->inbox);   /* looking at list = read */
+    if (!dup && s->inboxView) {
+        /* Arrival while inbox open: stay in the inbox, show the
+         * new message (newest), only it counts read. */
+        s->inboxSel = 0;
+        am_inbox_mark_read_at(&s->inbox, 0);
+    }
     s->dirty = true;
 #ifndef APRSMSG_DIAG
     if (!dup) {
@@ -1417,9 +1427,9 @@ static void am_on_rx(am_state_t *s, const am_rx_t *r)
          * runs from the 500 ms timeslice, so auto-ack timing and
          * RX are not blocked here. */
 #ifdef ENABLE_FMRADIO
-        if (gFmRadioMode && gScreenToDisplay == DISPLAY_FM) {
+        if (gFmRadioMode && gScreenToDisplay == DISPLAY_FM &&
+            !s->inboxView) {
             GUI_SelectNextDisplay(DISPLAY_MAIN);
-            s->inboxView = false;
         }
 #endif
 #ifdef ENABLE_FEAT_F4HWN
@@ -1908,9 +1918,16 @@ static void am_step(bool txDefer)
         gEnableSpeaker = true;
     }
 #endif
-    if (s->dirty && gScreenToDisplay == DISPLAY_MAIN)
-        gUpdateDisplay = true;
-    s->dirty = false;
+    /* Modal inbox/editor loops redraw from s->dirty themselves;
+     * consuming it here (and queueing a main-screen update the
+     * blocked main loop runs on exit) left the inbox stale on
+     * arrival and the new message only appeared back on main
+     * (Fei 2026-12-17). Only the non-modal screen consumes it. */
+    if (s->screen == AM_SCR_MAIN) {
+        if (s->dirty && gScreenToDisplay == DISPLAY_MAIN)
+            gUpdateDisplay = true;
+        s->dirty = false;
+    }
 }
 
 void APP_AprsTask(void)
@@ -2139,8 +2156,9 @@ static bool am_compose(const am_inbox_msg_t *reply)
 
 /* Full-screen inbox (* on APRS screen): modal, all keys ours,
  * digits cannot change frequency. UP/DOWN scroll (held repeats),
- * MENU reply to sender, # compose new, EXIT/star back. Opening
- * marks all read; a message arriving while open counts read.
+ * MENU reply to sender, # compose new, EXIT/star back. Only the
+ * displayed message counts read; an arrival while open jumps to
+ * the new message and stays in the inbox.
  * Send exits to the APRS screen so ACK status is visible. */
 static void am_run_inbox(void)
 {
@@ -2148,7 +2166,7 @@ static void am_run_inbox(void)
     am_state_t *s = &am_s;
     s->inboxView = true;
     s->inboxSel = 0;
-    am_inbox_mark_read(&s->inbox);
+    am_inbox_mark_read_at(&s->inbox, 0);   /* displayed = newest */
     s->screen = AM_SCR_INBOX;
     s->dirty = true;
     BACKLIGHT_TurnOn();
@@ -2175,8 +2193,10 @@ static void am_run_inbox(void)
             if (key == KEY_EXIT || key == KEY_STAR) break;
             if (key == KEY_UP || key == KEY_DOWN) {
                 int sel = s->inboxSel + (key == KEY_DOWN ? 1 : -1);
-                if (sel >= 0 && sel < s->inbox.count)
+                if (sel >= 0 && sel < s->inbox.count) {
                     s->inboxSel = (uint8_t)sel;
+                    am_inbox_mark_read_at(&s->inbox, s->inboxSel);
+                }
                 s->dirty = true;
             } else if (key == KEY_MENU && s->inbox.count) {
                 if (am_compose(am_inbox_at(&s->inbox, s->inboxSel)))
