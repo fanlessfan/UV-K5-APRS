@@ -253,8 +253,9 @@ static bool am_eq_call(const char *a, uint8_t alen, const char *b, uint8_t blen)
     return true;
 }
 
-/* Status line while waiting: "wait ack07 try1/4" (17 chars, fits
- * the 18-char small-font line with the denominator visible). */
+/* Status line while waiting (diag screen; the main screen uses
+ * the compact path+status form below): "wait ack07 try1/4". */
+#if defined(APRSMSG_DIAG) || defined(APRSMSG_HOST_TEST)
 static char *am_format_wait(char *o, uint8_t ackNum, uint8_t txCount)
 {
     o = am_put(o, "wait ack");
@@ -264,6 +265,118 @@ static char *am_format_wait(char *o, uint8_t ackNum, uint8_t txCount)
     o = am_put(o, "/4");
     *o = 0;
     return o;
+}
+#endif
+
+/* Main-screen APRS lines (pages 3-6). The small font is 6 px wide
+ * at 7 px spacing, so 18 chars fill a 128 px page exactly; a 19th
+ * char writes into the next page's framebuffer (the old
+ * "VA3EMQ-5>VA3EMQ DIRECT" line spilled "DIRECT" remnants into the
+ * message line below). Every builder here returns at most
+ * AM_LINE_MAX chars, with '~' marking a cut, and am_line clamps
+ * again as a safety net. */
+#define AM_LINE_MAX 18u
+static const char *const am_path_names[4] = {
+    "DIRECT", "WIDE1-1", "WIDE1+2", "ARISS"
+};
+enum { AM_ACK_NONE = 0, AM_ACK_OK, AM_ACK_REJ, AM_ACK_GAVEUP, AM_ACK_WAIT };
+
+static char *am_fit_line(char *buf)
+{
+    if (strlen(buf) > AM_LINE_MAX) {
+        buf[AM_LINE_MAX - 1u] = '~';
+        buf[AM_LINE_MAX] = 0;
+    }
+    return buf;
+}
+
+/* Page 3: "VA3EMQ-5>VA3EMQ" (path moved to the status line). The
+ * worst case, two 6-char calls with 2-digit SSIDs, is 19 chars
+ * and is cut to 17 + '~'. */
+static char *am_format_own_dst(char *buf, const am_profile_t *p)
+{
+    char *o = buf;
+    o = p->ownLen ? am_put_call(o, p->own, p->ownLen, p->ownSsid)
+                  : am_put(o, "set ApOwn");
+    *o++ = '>';
+    o = p->dstLen ? am_put_call(o, p->dst, p->dstLen, p->dstSsid)
+                  : am_put(o, "ApDst");
+    *o = 0;
+    return am_fit_line(buf);
+}
+
+/* Page 4: inbox "VA3EFZ-7:HELLO" or the outgoing message, cut
+ * with '~' when it does not fit the 18-char line. One extra char
+ * is copied past the line so am_fit_line can mark the cut. */
+static char *am_format_msg_line(char *buf, const char *from,
+                                uint8_t fromLen, uint8_t fromSsid,
+                                const char *inbox, uint8_t inboxLen,
+                                const char *msg, uint8_t msgLen)
+{
+    char *o = buf;
+    if (fromLen) {
+        o = am_put_call(o, from, fromLen, fromSsid);
+        *o++ = ':';
+        msg = inbox;
+        msgLen = inboxLen;
+    }
+    uint8_t room = (uint8_t)(AM_LINE_MAX + 1u - (o - buf));
+    if (msgLen > room)
+        msgLen = room;
+    memcpy(o, msg, msgLen);
+    o[msgLen] = 0;
+    return am_fit_line(buf);
+}
+
+/* Page 5: path + status, e.g. "DIRECT PTT", "DIRECT wait07 1/4"
+ * (longest "WIDE1-1 wait99 4/4" = 18), "DIRECT ACK 07". A note
+ * (error) replaces the whole line in the caller. */
+static char *am_format_path_status(char *buf, uint8_t path,
+                                   uint8_t ackState, uint8_t ackNum,
+                                   uint8_t txCount)
+{
+    char *o = am_put(buf, am_path_names[path & 3u]);
+    *o++ = ' ';
+    if (ackState == AM_ACK_WAIT) {
+        o = am_put(o, "wait");
+        o = am_put2(o, am_clamp_num(ackNum));
+        *o++ = ' ';
+        *o++ = (char)('0' + (txCount > AM_MAX_TX ? AM_MAX_TX : txCount));
+        o = am_put(o, "/4");
+    } else if (ackState == AM_ACK_OK || ackState == AM_ACK_REJ ||
+               ackState == AM_ACK_GAVEUP) {
+        o = am_put(o, ackState == AM_ACK_OK ? "ACK " :
+                      ackState == AM_ACK_REJ ? "REJ " : "no ack ");
+        o = am_put2(o, ackNum);
+    } else {
+        o = am_put(o, "PTT");
+    }
+    *o = 0;
+    return buf;
+}
+
+/* Page 6 signal: corrected dBm clamped to the FM RSSI bar's
+ * -141..-53 range, 1..10 blocks over it (-141 = 1, -100 = 6,
+ * -69 and up = 10). */
+static int16_t am_clamp_dbm(int16_t dbm)
+{
+    return dbm < -141 ? -141 : dbm > -53 ? -53 : dbm;
+}
+static uint8_t am_signal_blocks(int16_t dbm)
+{
+    int16_t v = (int16_t)((am_clamp_dbm(dbm) + 149) >> 3);
+    return v > 10 ? 10u : (uint8_t)v;
+}
+static char *am_format_dbm(char *o, int16_t dbm)
+{
+    uint8_t v = (uint8_t)-am_clamp_dbm(dbm);
+    *o++ = '-';
+    if (v >= 100u) {
+        *o++ = '1';
+        v = (uint8_t)(v - 100u);
+    }
+    o = am_put2(o, v);
+    return am_put(o, "dBm");
 }
 
 /* CRC-16/X.25 (AX.25 FCS), one byte */
@@ -875,7 +988,6 @@ static uint16_t am_rx_poll(am_hdlc_t *h, bool *busy, bool *capturing,
 enum { AM_SCR_MAIN = 0, AM_SCR_INBOX, AM_SCR_EDIT };
 enum { AM_ITEM_OWN = 0, AM_ITEM_DST, AM_ITEM_PATH, AM_ITEM_LEVEL,
        AM_ITEM_TWIST, AM_ITEM_NUM, AM_ITEM_MSG, AM_ITEM_SEND, AM_ITEM_COUNT };
-enum { AM_ACK_NONE = 0, AM_ACK_OK, AM_ACK_REJ, AM_ACK_GAVEUP, AM_ACK_WAIT };
 
 typedef struct {
     am_profile_t p;
@@ -901,18 +1013,27 @@ typedef struct {
     char         note[19];
 } am_state_t;
 
-static const char *const am_path_names[4] = {
-    "DIRECT", "WIDE1-1", "WIDE1+2", "ARISS"
-};
 #ifdef APRSMSG_DIAG
 static const char *const am_item_names[AM_ITEM_COUNT] = {
     "Own", "Dest", "Path", "Level", "Twist", "Msg #", "Message", "SEND"
 };
 #endif
 
+/* One small-font line, hard-clamped to 18 chars ('~' if cut): a
+ * longer string would write past the page into the next line's
+ * framebuffer (or past gFrameBuffer on page 6). */
 static void am_line(uint8_t line, const char *s)
 {
-    UI_PrintStringSmallNormal(s, 0, 0, line);
+    char buf[AM_LINE_MAX + 1u];
+    uint8_t n = 0;
+    while (n < AM_LINE_MAX && s[n]) {
+        buf[n] = s[n];
+        n++;
+    }
+    if (s[n])
+        buf[AM_LINE_MAX - 1u] = '~';
+    buf[n] = 0;
+    UI_PrintStringSmallNormal(buf, 0, 0, line);
 }
 
 static void am_draw(am_state_t *s)
@@ -951,7 +1072,7 @@ static void am_draw(am_state_t *s)
         if (cy < 7u)
             for (uint8_t i = 0; i < 6u; i++)
                 gFrameBuffer[cy][cx + i] |= 0x80u;
-        am_line(6, s->note[0] ? s->note : "MENU ok EXIT cancel");
+        am_line(6, s->note[0] ? s->note : "MENU save EXIT no");
 #ifdef APRSMSG_DIAG
     } else if (s->screen == AM_SCR_INBOX) {
         char *o = am_put(buf, s->inboxFromLen ? "From " : "No message");
@@ -1762,48 +1883,56 @@ void APP_AprsTask(void)
     am_step(gScreenToDisplay == DISPLAY_MENU);
 }
 
-/* Main-screen bottom (pages 4-6): own>dest, inbox, status. */
+/* Page 6 signal line: "-87dBm" + up to 10 filled blocks, only while the
+ * squelch is open (g_SquelchLost, the same gate as the FM
+ * antenna/bars icon; APRS RX is forced open for the demod, so
+ * idle noise must not show) and not while transmitting. Blank
+ * otherwise. dBm source and band correction are the FM RSSI
+ * bar's (BK4819_GetRSSI_dBm + dBmCorrTable). Redrawn on every
+ * full main redraw and on the stock 500 ms RSSI slice via
+ * APP_AprsDrawSignal, so it tracks/clears like the FM bars with
+ * no extra timer and no APRS-task timing change. */
+static void am_draw_signal(void)
+{
+    memset(gFrameBuffer[6], 0, sizeof(gFrameBuffer[6]));
+    if (!g_SquelchLost || gCurrentFunction == FUNCTION_TRANSMIT)
+        return;
+    int16_t dbm = (int16_t)(BK4819_GetRSSI_dBm() +
+                            dBmCorrTable[gRxVfo->Band]);
+    char buf[10];
+    *am_format_dbm(buf, dbm) = 0;
+    am_line(6, buf);
+    uint8_t blocks = am_signal_blocks(dbm);
+    for (uint8_t i = 0; i < blocks; i++)
+        memset(gFrameBuffer[6] + 57u + i * 7u, 0x7Eu, 5u);
+}
+void APP_AprsDrawSignal(void)
+{
+    am_draw_signal();
+}
+
+/* Main-screen bottom, pages 3-6 (page 3 is the empty centre band
+ * in main-only layout; FRAME_LINES is 7, there is no page 7):
+ * own>dest / inbox-or-message / path+status / signal. Pages
+ * 3-5 cleared here, page 6 in the signal draw; every line at
+ * most 18 chars, so nothing spills into the line below and no
+ * stale pixels survive. */
 void APP_AprsDrawBottom(void)
 {
     am_ensure_loaded();
     am_state_t *s = &am_s;
-    char buf[40];
-    memset(gFrameBuffer[4], 0, 3u * sizeof(gFrameBuffer[4]));
-    char *o = buf;
-    o = s->p.ownLen ? am_put_call(o, s->p.own, s->p.ownLen, s->p.ownSsid)
-                    : am_put(o, "set ApOwn");
-    *o++ = '>';
-    o = s->p.dstLen ? am_put_call(o, s->p.dst, s->p.dstLen, s->p.dstSsid)
-                    : am_put(o, "ApDst");
-    *o++ = ' ';
-    o = am_put(o, am_path_names[s->p.path]);
-    *o = 0;
-    am_line(4, buf);
-    o = buf;
-    if (s->inboxFromLen) {
-        o = am_put_call(o, s->inboxFrom, s->inboxFromLen, s->inboxSsid);
-        *o++ = ':';
-        uint8_t n = s->inboxLen > 9u ? 9u : s->inboxLen;
-        memcpy(o, s->inbox, n); o += n;
-        if (s->inboxLen > 9u) *o++ = '~';
-    } else {
-        uint8_t n = s->p.msgLen > 18u ? 18u : s->p.msgLen;
-        memcpy(o, s->p.msg, n); o += n;
-    }
-    *o = 0;
-    am_line(5, buf);
-    o = buf;
-    if (s->note[0]) o = am_put(o, s->note);
-    else if (s->ackState == AM_ACK_WAIT)
-        o = am_format_wait(o, s->ackNum, s->txCount);
-    else if (s->ackState == AM_ACK_OK || s->ackState == AM_ACK_REJ ||
-             s->ackState == AM_ACK_GAVEUP) {
-        o = am_put(o, s->ackState == AM_ACK_OK ? "ACK " :
-                      s->ackState == AM_ACK_REJ ? "REJ " : "no ack ");
-        o = am_put2(o, s->ackNum);
-    } else o = am_put(o, "PTT");
-    *o = 0;
-    am_line(6, buf);
+    char buf[24];
+    memset(gFrameBuffer[3], 0, 3u * sizeof(gFrameBuffer[3]));
+    am_line(3, am_format_own_dst(buf, &s->p));
+    am_line(4, am_format_msg_line(buf, s->inboxFrom, s->inboxFromLen,
+                                  s->inboxSsid, s->inbox, s->inboxLen,
+                                  s->p.msg, s->p.msgLen));
+    if (s->note[0])
+        am_line(5, s->note);
+    else
+        am_line(5, am_format_path_status(buf, s->p.path, s->ackState,
+                                         s->ackNum, s->txCount));
+    am_draw_signal();
 }
 
 /* ---- MENU config ---- */

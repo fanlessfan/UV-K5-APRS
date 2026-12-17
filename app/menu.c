@@ -987,9 +987,11 @@ void MENU_AcceptSetting(void)
             gSetting_set_ctr = gSubMenuSelection;
             break;
 #endif
+#ifdef ENABLE_FEAT_F4HWN_INV
         case MENU_SET_INV:
             gSetting_set_inv = gSubMenuSelection;
             break;
+#endif
         case MENU_SET_LCK:
             gSetting_set_lck = gSubMenuSelection;
             break;
@@ -1446,9 +1448,11 @@ void MENU_ShowCurrentSetting(void)
             gSubMenuSelection = gSetting_set_ctr;
             break;
 #endif
+#ifdef ENABLE_FEAT_F4HWN_INV
         case MENU_SET_INV:
             gSubMenuSelection = gSetting_set_inv;
             break;
+#endif
         case MENU_SET_LCK:
             gSubMenuSelection = gSetting_set_lck;
             break;

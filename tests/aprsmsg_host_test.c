@@ -193,6 +193,83 @@ int main(void)
         CHECK(!am_persist_decode(0xA3, &prev));
     }
 
+    /* main-screen lines (pages 3-6): every builder stays within
+     * the 18-char page, '~' marks a cut, nothing spills into the
+     * line below */
+    {
+        char line[24];
+        am_profile_t d;
+        am_defaults(&d);
+        memcpy(d.own, "VA3EMQ", 6); d.ownLen = 6; d.ownSsid = 5;
+        memcpy(d.dst, "VA3EMQ", 6); d.dstLen = 6; d.dstSsid = 0;
+        CHECK(strcmp(am_format_own_dst(line, &d), "VA3EMQ-5>VA3EMQ") == 0);
+        d.dstSsid = 15; d.ownSsid = 15;   /* worst case: 19 chars */
+        CHECK(strcmp(am_format_own_dst(line, &d),
+                     "VA3EMQ-15>VA3EMQ-~") == 0);
+        CHECK(strlen(line) == 18);
+        am_defaults(&d);
+        CHECK(strcmp(am_format_own_dst(line, &d), "set ApOwn>ApDst") == 0);
+
+        /* outgoing message, exact fit and cut */
+        CHECK(strcmp(am_format_msg_line(line, "", 0, 0, "", 0,
+                                        "HELLO", 5), "HELLO") == 0);
+        CHECK(strcmp(am_format_msg_line(line, "", 0, 0, "", 0,
+                                        "123456789012345678", 18),
+                     "123456789012345678") == 0);
+        CHECK(strcmp(am_format_msg_line(line, "", 0, 0, "", 0,
+                                        "1234567890123456789", 19),
+                     "12345678901234567~") == 0);
+        /* inbox From:text, room shrinks with a long sender */
+        CHECK(strcmp(am_format_msg_line(line, "VA3EFZ", 6, 7,
+                                        "HELLO", 5, "HELLO", 5),
+                     "VA3EFZ-7:HELLO") == 0);
+        CHECK(strcmp(am_format_msg_line(line, "VA3EFZ", 6, 7,
+                                        "123456789", 9, "HELLO", 5),
+                     "VA3EFZ-7:123456789") == 0);
+        CHECK(strcmp(am_format_msg_line(line, "VA3EFZ", 6, 7,
+                                        "1234567890", 10, "HELLO", 5),
+                     "VA3EFZ-7:12345678~") == 0);
+        CHECK(strcmp(am_format_msg_line(line, "ABCDEF", 6, 15,
+                                        "12345678", 8, "HELLO", 5),
+                     "ABCDEF-15:12345678") == 0);
+        CHECK(strcmp(am_format_msg_line(line, "ABCDEF", 6, 15,
+                                        "123456789", 9, "HELLO", 5),
+                     "ABCDEF-15:1234567~") == 0);
+
+        /* path + status, all paths/states fit */
+        CHECK(strcmp(am_format_path_status(line, 0, AM_ACK_NONE, 0, 0),
+                     "DIRECT PTT") == 0);
+        CHECK(strcmp(am_format_path_status(line, 0, AM_ACK_WAIT, 7, 1),
+                     "DIRECT wait07 1/4") == 0);
+        CHECK(strcmp(am_format_path_status(line, 1, AM_ACK_WAIT, 99, 4),
+                     "WIDE1-1 wait99 4/4") == 0);
+        CHECK(strlen(line) == 18);
+        CHECK(strcmp(am_format_path_status(line, 2, AM_ACK_OK, 7, 1),
+                     "WIDE1+2 ACK 07") == 0);
+        CHECK(strcmp(am_format_path_status(line, 3, AM_ACK_REJ, 7, 1),
+                     "ARISS REJ 07") == 0);
+        CHECK(strcmp(am_format_path_status(line, 0, AM_ACK_GAVEUP, 7, 4),
+                     "DIRECT no ack 07") == 0);
+        CHECK(strcmp(am_format_path_status(line, 0, AM_ACK_WAIT, 0, 9),
+                     "DIRECT wait01 4/4") == 0);
+
+        /* signal dBm text + blocks, FM bar clamp range */
+        *am_format_dbm(line, -87) = 0;
+        CHECK(strcmp(line, "-87dBm") == 0);
+        *am_format_dbm(line, -141) = 0;
+        CHECK(strcmp(line, "-141dBm") == 0);
+        *am_format_dbm(line, -160) = 0;   /* clamped like FM bar */
+        CHECK(strcmp(line, "-141dBm") == 0);
+        *am_format_dbm(line, -20) = 0;
+        CHECK(strcmp(line, "-53dBm") == 0);
+        CHECK(am_signal_blocks(-141) == 1);
+        CHECK(am_signal_blocks(-100) == 6);
+        CHECK(am_signal_blocks(-87) == 7);
+        CHECK(am_signal_blocks(-69) == 10);
+        CHECK(am_signal_blocks(-53) == 10);
+        CHECK(am_signal_blocks(-160) == 1);
+    }
+
     printf("aprsmsg host tests: %d checks passed\n", checks);
     return 0;
 }

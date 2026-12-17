@@ -452,6 +452,13 @@ void DisplayRSSIBar(const bool now)
             UI_PrintStringSmallNormal("AP", g_SquelchLost ? 24 : 2, 0, 2);
         else
             GUI_DisplaySmallest("AP", g_SquelchLost ? 24 : 3, 17, false, true);
+        /* Page 6 signal line, same 500 ms cadence as the FM
+         * antenna/bars above; the BlitFullScreen below (now)
+         * puts it on screen, and squelch closing clears it on
+         * the next slice. Only reached on the main screen in
+         * receive (UI_MAIN_TimeSlice500ms), never over MENU or
+         * broadcast FM. */
+        APP_AprsDrawSignal();
     }
 #endif
     if (now)
@@ -1461,7 +1468,7 @@ void UI_DisplayMain(void)
 
 #ifdef ENABLE_APRS_MSG
     if (APP_AprsActive()) {
-        APP_AprsDrawBottom();   /* pages 4-6 */
+        APP_AprsDrawBottom();   /* pages 3-6 */
         center_line = CENTER_LINE_IN_USE;
     }
 #endif

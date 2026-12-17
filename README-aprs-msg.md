@@ -27,9 +27,17 @@ channel to VFO (F+1) compiled out for reboot persistence
   clears the persistence. F+0 does not open APRS; in APRS mode it
   opens broadcast FM (below).
 - The **main screen stays**: top = TX VFO frequency/icons as in FM,
-  mode indicator reads **AP**, bottom three lines show
-  `Own>Dest path`, inbox (or message text), and status
-  (`PTT` ready / `wait ackNN try n/4` / `ACK NN` / `no ack`).
+  mode indicator reads **AP**, and the four lines below (pages
+  3-6) show `Own>Dest`, inbox `From:text` (or the outgoing
+  message), path + status (`DIRECT PTT` ready /
+  `DIRECT wait07 1/4` / `DIRECT ACK 07` / `DIRECT no ack 07`;
+  an error note replaces that line), and a signal line that is
+  blank idle and shows `-87dBm` plus up to 10 filled blocks
+  while the squelch is open (same dBm source/correction and
+  500 ms update cadence as the FM antenna/bars). Lines are at
+  most 18 small-font chars, `~` marks a cut; a longer line would
+  spill into the line below, which is what made the old
+  `Own>Dest DIRECT` line leave remnants in the message line.
   RX runs as a background task; it keeps listening while MENU is
   open (TX defers until back on the main screen).
 - **EXIT** on the main screen does not leave APRS. Only changing
@@ -125,14 +133,19 @@ spectrum/bandscope off, screenshot on
 (`ENABLE_FEAT_F4HWN_SCREENSHOT=1`, K5Viewer screen mirror over
 UART; UART on for CHIRP/k5prog/viewer).
 
-Sizes (default build): flash text 61396 + data 16 = 61412 of 61439
-(web-flasher limit; 27 free); RAM data+bss 6744 of 16384
-(screenshot frame buffers). Flash trades for APRS + Broadcast FM
-+ screenshot: audio/mic bar, RSSI bar, 1750 Hz tone burst,
-display invert, flashlight, copy channel to VFO, RX/TX timer,
-VOX, AM-fix, sleep, resume-state, small-bold font, scan ranges
-and the ham scanner (`ENABLE_SCANNER=0`; broadcast FM auto-scan
-kept) compiled out.
+Sizes (default build): flash text 61400 + data 16 = 61416 of 61439
+(web-flasher limit; 23 free), packed 61434; RAM data+bss 6744 of
+16384 (screenshot frame buffers). Flash trades for APRS +
+Broadcast FM + screenshot: audio/mic bar, RSSI bar, 1750 Hz tone
+burst, display invert, flashlight, copy channel to VFO, RX/TX
+timer, VOX, AM-fix, sleep, resume-state, small-bold font, scan
+ranges, the ham scanner (`ENABLE_SCANNER=0`; broadcast FM
+auto-scan kept) and the SetNFM narrower-bandwidth menu
+(`ENABLE_FEAT_F4HWN_NARROWER=0`, traded for the four-line APRS
+bottom layout + signal line; a previously stored SetNFM value
+still applies, the W/N bandwidth toggle still works) compiled
+out. The dead SetInv/MicBar/VOX menu entries (features already
+traded, they only showed NA) are gone from the menu list.
 
 ## Test plan vs TH-D75
 
