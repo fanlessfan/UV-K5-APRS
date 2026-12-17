@@ -109,9 +109,9 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
         return;
     }
 #ifdef ENABLE_APRS_MSG
-    if (APP_AprsActive() && Key != KEY_2 && Key != KEY_6) {
+    if (APP_AprsActive() && Key != KEY_0 && Key != KEY_2 && Key != KEY_6) {
         gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
-        return;   /* no scan/spectrum/VOX/etc under APRS */
+        return;   /* no scan/spectrum/VOX/etc under APRS; F+0 = broadcast FM */
     }
 #endif
     
@@ -621,7 +621,13 @@ static void MAIN_Key_EXIT(bool bKeyPressed, bool bKeyHeld)
 #endif
 
 #ifdef ENABLE_FMRADIO
-        if (!gFmRadioMode)
+        /* In APRS mode EXIT stays in APRS and background broadcast
+         * keeps playing; F+0 toggles broadcast off. */
+        if (!gFmRadioMode
+#ifdef ENABLE_APRS_MSG
+            || APP_AprsActive()
+#endif
+        )
 #endif
         {
             if (gScanStateDir == SCAN_OFF) {
@@ -950,7 +956,13 @@ static void MAIN_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 void MAIN_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
 #ifdef ENABLE_FMRADIO
-    if (gFmRadioMode && Key != KEY_PTT && Key != KEY_EXIT) {
+    /* Background broadcast in APRS mode must not block APRS keys:
+     * UP/DOWN/digits stay VFO/APRS, F+0 toggles broadcast. */
+    if (gFmRadioMode && Key != KEY_PTT && Key != KEY_EXIT
+#ifdef ENABLE_APRS_MSG
+        && !APP_AprsActive()
+#endif
+    ) {
         if (!bKeyHeld && bKeyPressed)
             gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
         return;

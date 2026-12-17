@@ -60,7 +60,15 @@ void GENERIC_Key_F(bool bKeyPressed, bool bKeyHeld)
         }
         else { // released
 #ifdef ENABLE_FMRADIO
-            if ((gFmRadioMode || gScreenToDisplay != DISPLAY_MAIN) && gScreenToDisplay != DISPLAY_FM)
+            /* APRS main screen: F still toggles (F+0 = broadcast
+             * on/off) while background broadcast plays. */
+            if (gScreenToDisplay != DISPLAY_FM &&
+                (gScreenToDisplay != DISPLAY_MAIN ||
+                 (gFmRadioMode
+#ifdef ENABLE_APRS_MSG
+                  && !APP_AprsActive()
+#endif
+                 )))
                 return;
 #else
             if (gScreenToDisplay != DISPLAY_MAIN)

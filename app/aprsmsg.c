@@ -34,6 +34,24 @@
  * a stuck clock aborts the transmission instead of holding the carrier
  * (the K1 v0.2 lesson).
  *
+ * Broadcast FM (F+0 / side-key FM action) in APRS mode: the
+ * broadcast screen is foreground normally and the BK1080 keeps
+ * playing while the BK4819 FSK engine listens underneath
+ * (speaker amp on, REG_48 gains zero, so only the broadcast is
+ * audible; APRS itself has no sound to switch to). No capture/
+ * carrier switching. A new valid message only (never ACK/REJ or
+ * a duplicate copy) brings the APRS screen foreground and runs
+ * the F4HWN SetEOT sequence (400/400/500/600 Hz beeps and/or
+ * green LED blink per the SetEOT setting; 0 = silent, no blink),
+ * each tone briefly muting the broadcast; inbox shows, auto-ack
+ * transmits, broadcast audio resumes in the background on the
+ * APRS screen. F+0 there returns broadcast to the foreground; F+0 or
+ * EXIT on the broadcast screen turns broadcast off to the APRS
+ * screen; EXIT on the APRS screen stays in APRS. PTT on the
+ * broadcast screen exits broadcast without sending; PTT on the
+ * APRS screen sends as normal, muting broadcast for the burst.
+ * Leaving APRS mode turns broadcast off.
+ *
  * Profile storage: three EEPROM holes unused by this firmware and by
  * CHIRP's layout - 0x0E30 (16 B), 0x0F20 (16 B) and the channel-name
  * tail 0x1BD0 (48 B) - 80 bytes total, checksummed. No CHIRP-visible
@@ -64,7 +82,12 @@
 #include "../driver/backlight.h"
 #include "ARMCM0.h"
 #include "../ui/helper.h"
+#include "../ui/main.h"
 #include "../ui/ui.h"
+#ifdef ENABLE_FMRADIO
+#include "../driver/bk1080.h"
+#include "fm.h"
+#endif
 #include "app.h"
 #include "aprsmsg.h"
 #endif
@@ -671,6 +694,13 @@ static bool am_transmit(const am_profile_t *p, const uint8_t *frame, uint8_t n)
     AUDIO_AudioPathOff();
     gEnableSpeaker = false;
     if (am_active) gCurrentVfo->Modulation = MODULATION_APRS;
+#ifdef ENABLE_FMRADIO
+    /* FUNCTION_Transmit muted the BK1080 for the TX burst; resume
+     * the broadcast right after. Caller re-arms APRS RX (amp on,
+     * gains zero), so both keep running. Screen stays as-is. */
+    if (gFmRadioMode)
+        FM_Start();
+#endif
     return !t.err;
 }
 
@@ -1120,29 +1150,41 @@ static void am_start_send(am_state_t *s)
     s->dirty = true;
 }
 
-#ifndef APRSMSG_DIAG
-/* Beep once for a new message, K1 v1.1 style (880 Hz, 150 ms).
- * AUDIO_PlayBeep cannot be used: it returns while FUNCTION_RECEIVE
- * (APRS forces receive) and leaves REG_71/REG_30 in TX-tone state.
- * So replicate its register sequence exactly (audio.c): amp off,
- * PlayTone, amp on, 60 ms settle muted, ExitTxMute for the tone,
+/* One tone of the SetEOT sequence (400/400/500/600 Hz), played the
+ * APRS way. AUDIO_PlayBeep cannot be used: it returns while
+ * FUNCTION_RECEIVE (APRS forces receive), REG_48 gains are zero
+ * in APRS so it would be silent anyway, and it leaves REG_71/
+ * REG_30 in TX-tone state without restoring the FSK engine. So
+ * replicate its register sequence (audio.c): amp off, PlayTone,
+ * amp on, 60 ms settle muted, ExitTxMute for the tone,
  * EnterTxMute, amp off, TurnsOffTones_TurnsOnRX; am_rx_arm then
  * restores AF FM, REG_48 gains zero and the FSK engine exactly as
  * proven. The amp-on step is essential: decode completes ~300 ms
  * after carrier end, by which time tail-tone elimination has
  * turned the speaker amp off (app.c END_OF_RX_MODE_TTE) -- the
  * first version never re-enabled it and beeped silently. REG_48
- * gains are raised for the beep only (arm zeroes them). No TX:
- * PA never enabled. */
-static void am_beep(void)
+ * gains are raised for the tone only (arm zeroes them). No TX:
+ * PA never enabled. Called from UI_MAIN_TimeSlice500ms, which
+ * owns the sequence timing and the green LED blink. */
+void APP_AprsEotTone(uint16_t freq)
 {
+#ifdef APRSMSG_DIAG
+    (void)freq;   /* diag builds stay silent: counters only */
+#else
+#ifdef ENABLE_FMRADIO
+    /* Only the beep interrupts broadcast audio: mute briefly,
+     * resume after (same as stock AUDIO_PlayBeep). APRS RX itself
+     * has no sound, so nothing else switches audio. */
+    if (gFmRadioMode)
+        BK1080_Mute(true);
+#endif
     /* Start muted at zero gain, amp on, then ramp gain up: raising
      * gains before amp-on and unmuting at full gain popped ("ka")
      * at the beep start on air. */
     AUDIO_AudioPathOff();
     BK4819_WriteRegister(BK4819_REG_48, 11u << 12);  /* gains zero */
     BK4819_EnterTxMute();
-    BK4819_PlayTone(880, true);
+    BK4819_PlayTone(freq, true);
     SYSTEM_DelayMs(2);
     AUDIO_AudioPathOn();
     SYSTEM_DelayMs(60);
@@ -1153,7 +1195,7 @@ static void am_beep(void)
         SYSTEM_DelayMs(5);
     }
     BK4819_WriteRegister(BK4819_REG_48, (11u << 12) | (58u << 4) | 8u);
-    SYSTEM_DelayMs(100);
+    SYSTEM_DelayMs(30);   /* stock SetEOT tone length; ramps flank it */
     /* Fade the tone out instead of cutting it: abrupt gain/mute/amp
      * steps popped ("ka da") after the beep on air. Ramp REG_48
      * gain down over ~25 ms, then stock teardown order/delays
@@ -1173,8 +1215,12 @@ static void am_beep(void)
     BK4819_TurnsOffTones_TurnsOnRX();
     SYSTEM_DelayMs(20);
     am_rx_arm();
-}
+#ifdef ENABLE_FMRADIO
+    if (gFmRadioMode)
+        BK1080_Mute(false);   /* broadcast resumes after the tone */
 #endif
+#endif /* APRSMSG_DIAG */
+}
 
 static void am_on_rx(am_state_t *s, const am_rx_t *r)
 {
@@ -1197,7 +1243,24 @@ static void am_on_rx(am_state_t *s, const am_rx_t *r)
     s->inboxSsid = r->srcSsid;
     s->dirty = true;
 #ifndef APRSMSG_DIAG
-    if (!dup) am_beep();   /* new message only: never ack/rej/copy */
+    if (!dup) {
+        /* New message only: APRS screen foreground, then the
+         * SetEOT sequence (beeps and/or green blink per setting;
+         * SetEOT = 0 stays silent). ACK/REJ/duplicate never switch
+         * screens or trigger it. MENU is not yanked. The sequence
+         * runs from the 500 ms timeslice, so auto-ack timing and
+         * RX are not blocked here. */
+#ifdef ENABLE_FMRADIO
+        if (gFmRadioMode && gScreenToDisplay == DISPLAY_FM)
+            GUI_SelectNextDisplay(DISPLAY_MAIN);
+#endif
+#ifdef ENABLE_FEAT_F4HWN
+        if (gSetting_set_eot > 0) {
+            RxBlinkLed = 2;
+            RxBlinkLedCounter = 0;
+        }
+#endif
+    }
 #else
     (void)dup;
 #endif
@@ -1560,6 +1623,8 @@ static void am_enter(void)
     am_background = true;
     am_irq_latch = 0;
     am_s.capturing = false;
+    /* Broadcast playing in FM mode keeps playing in the
+     * background on APRS entry; am_force_rf leaves BK1080 alone. */
     am_force_rf(true);
     am_redraw();
 }
@@ -1571,6 +1636,10 @@ void APP_AprsExit(void)
     am_persist = 0;   /* Mode changed away: no reboot into APRS */
     am_save(&am_s.p);
     am_background = false;
+#ifdef ENABLE_FMRADIO
+    if (gFmRadioMode)
+        FM_TurnOff();   /* Mode change away: broadcast off cleanly */
+#endif
     am_rx_stop();
     BK4819_RX_TurnOn();   /* guarantee TX link off */
     BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
@@ -1594,6 +1663,16 @@ void APP_AprsReconfigure(void)
 bool APP_AprsPtt(void)
 {
     if (!am_active) return false;
+#ifdef ENABLE_FMRADIO
+    if (gFmRadioMode && gScreenToDisplay == DISPLAY_FM) {
+        /* PTT on the broadcast screen: broadcast off, APRS screen,
+         * no accidental send and no voice TX. Next PTT sends. */
+        FM_TurnOff();
+        am_force_rf(false);   /* re-arm APRS RX */
+        gRequestDisplayScreen = DISPLAY_MAIN;
+        return true;
+    }
+#endif
     am_ensure_loaded();
     uint32_t now = am_now_ms();
     if ((int32_t)(now - am_s.blankUntil) >= 0) {
@@ -1648,6 +1727,15 @@ static void am_step(bool txDefer)
             BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
     }
     am_house(s, busy || txDefer);
+#ifdef ENABLE_FMRADIO
+    /* Broadcast scan tuning turns the speaker amp off between
+     * steps; APRS RX state is amp on + gains zero, so hold it on
+     * while the broadcast screen is foreground. */
+    if (gFmRadioMode && gScreenToDisplay == DISPLAY_FM) {
+        AUDIO_AudioPathOn();
+        gEnableSpeaker = true;
+    }
+#endif
     if (s->dirty && gScreenToDisplay == DISPLAY_MAIN)
         gUpdateDisplay = true;
     s->dirty = false;
@@ -1663,9 +1751,11 @@ void APP_AprsTask(void)
         am_redraw();
     }
     if (!am_active) return;
-    /* RX keeps running in MENU; TX (send/ack/retry) defers until
-     * back on the main screen so it never keys under the menu. */
-    am_step(gScreenToDisplay != DISPLAY_MAIN);
+    /* RX keeps running in MENU and under broadcast FM. TX (send/
+     * ack/retry) defers only in MENU, so it never keys under the
+     * menu; with background broadcast it transmits normally and
+     * the broadcast resumes after the burst (see am_transmit). */
+    am_step(gScreenToDisplay == DISPLAY_MENU);
 }
 
 /* Main-screen bottom (pages 4-6): own>dest, inbox, status. */

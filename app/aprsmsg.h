@@ -19,9 +19,11 @@ bool APP_AprsActive(void);
 void APP_AprsExit(void);            /* restore previous mode/RF state */
 void APP_AprsTask(void);            /* 10 ms main-loop task */
 void APP_AprsIrqBits(uint16_t raw); /* FSK bits from CheckRadioInterrupts */
-bool APP_AprsPtt(void);             /* true: PTT consumed as APRS send */
+bool APP_AprsPtt(void);             /* true: PTT consumed (APRS send, or
+                                       exit broadcast FM without sending) */
 void APP_AprsReconfigure(void);     /* after VFO retune/reconfigure */
 void APP_AprsDrawBottom(void);      /* main-screen lines 4-7 */
+void APP_AprsEotTone(uint16_t freq);/* one SetEOT tone, APRS RX-safe */
 
 /* menu config ids */
 enum { AM_CFG_OWN = 0, AM_CFG_DST, AM_CFG_PATH, AM_CFG_LEVEL,

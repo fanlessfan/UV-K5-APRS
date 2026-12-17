@@ -1078,7 +1078,12 @@ void APP_Update(void)
     }
 
 #ifdef ENABLE_FMRADIO
-    if (gScheduleFM && gFM_ScanState != FM_SCAN_OFF && !FUNCTION_IsRx()) {
+    if (gScheduleFM && gFM_ScanState != FM_SCAN_OFF &&
+        (!FUNCTION_IsRx()
+#ifdef ENABLE_APRS_MSG
+         || APP_AprsActive()   /* APRS-forced RECEIVE is not voice RX */
+#endif
+        )) {
         // switch to FM radio mode
         FM_Play();
         gScheduleFM = false;

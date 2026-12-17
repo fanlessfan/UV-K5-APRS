@@ -49,8 +49,8 @@ center_line_t center_line = CENTER_LINE_NONE;
 
 #ifdef ENABLE_FEAT_F4HWN
     static int8_t RxBlink;
-    static int8_t RxBlinkLed = 0;
-    static int8_t RxBlinkLedCounter;
+    int8_t RxBlinkLed = 0;        /* extern: APRS triggers SetEOT */
+    int8_t RxBlinkLedCounter;
     static int8_t RxLine;
     static uint32_t RxOnVfofrequency;
 
@@ -501,64 +501,61 @@ void UI_MAIN_PrintAGC(bool now)
 
 void UI_MAIN_TimeSlice500ms(void)
 {
-    if(gScreenToDisplay==DISPLAY_MAIN) {
+#ifdef ENABLE_FEAT_F4HWN // Blink Green Led for white...
+    /* SetEOT sequence, one step per 500 ms slice. FM behaviour is
+     * unchanged (main screen, RX just ended). APRS mode forces
+     * FUNCTION_RECEIVE and the screen may be broadcast FM or MENU,
+     * so an active APRS mode bypasses both gates and the sequence
+     * runs there too. */
+#ifdef ENABLE_APRS_MSG
+    const bool aprsActive = APP_AprsActive();
+#else
+    const bool aprsActive = false;
+#endif
+    if (gSetting_set_eot > 0 && RxBlinkLed == 2 &&
+        (aprsActive ||
+         (gScreenToDisplay == DISPLAY_MAIN && !FUNCTION_IsRx())))
+    {
+        if (RxBlinkLedCounter <= 8)
+        {
+            /* SetEOT 1 = beep, 2 = LED, 3 = both (clamped 0-3):
+             * LED on odd steps, off on even; beep on odd steps. */
+            if (gSetting_set_eot > 1)
+                BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN,
+                                     RxBlinkLedCounter & 1);
+            if ((RxBlinkLedCounter & 1) && (gSetting_set_eot & 1))
+            {
+                /* steps 1,3,5,7 -> 400,400,500,600 Hz */
+                const uint8_t idx = RxBlinkLedCounter < 5 ? 0 :
+                                    (RxBlinkLedCounter >> 1) - 1;
+#ifdef ENABLE_APRS_MSG
+                /* AUDIO_PlayBeep bails out in FUNCTION_RECEIVE,
+                 * REG_48 gains are zero in APRS, and the tone
+                 * clobbers the FSK engine registers: APRS plays
+                 * the same tone its own way and re-arms RX. */
+                if (aprsActive)
+                    APP_AprsEotTone(400 + 100 * idx);
+                else
+#endif
+                    AUDIO_PlayBeep((BEEP_Type_t)(BEEP_400HZ_30MS + idx));
+            }
+            RxBlinkLedCounter += 1;
+        }
+        else
+        {
+            RxBlinkLed = 0;
+        }
+        return;
+    }
+#endif
+    if (gScreenToDisplay == DISPLAY_MAIN) {
 #ifdef ENABLE_AGC_SHOW_DATA
         UI_MAIN_PrintAGC(true);
         return;
 #endif
-
-        if(FUNCTION_IsRx()) {
+        if (FUNCTION_IsRx()) {
             DisplayRSSIBar(true);
         }
-#ifdef ENABLE_FEAT_F4HWN // Blink Green Led for white...
-        else if(gSetting_set_eot > 0 && RxBlinkLed == 2)
-        {
-            if(RxBlinkLedCounter <= 8)
-            {
-                if(RxBlinkLedCounter % 2 == 0)
-                {
-                    if(gSetting_set_eot > 1 )
-                    {
-                        BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
-                    }
-                }
-                else
-                {
-                    if(gSetting_set_eot > 1 )
-                    {
-                        BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
-                    }
-
-                    if(gSetting_set_eot == 1 || gSetting_set_eot == 3)
-                    {
-                        switch(RxBlinkLedCounter)
-                        {
-                            case 1:
-                            AUDIO_PlayBeep(BEEP_400HZ_30MS);
-                            break;
-
-                            case 3:
-                            AUDIO_PlayBeep(BEEP_400HZ_30MS);
-                            break;
-
-                            case 5:
-                            AUDIO_PlayBeep(BEEP_500HZ_30MS);
-                            break;
-
-                            case 7:
-                            AUDIO_PlayBeep(BEEP_600HZ_30MS);
-                            break;
-                        }
-                    }
-                }
-                RxBlinkLedCounter += 1;
-            }
-            else
-            {
-                RxBlinkLed = 0;
-            }
-        }
-#endif
     }
 }
 
@@ -802,8 +799,16 @@ void UI_DisplayMain(void)
         else
         {   // receiving .. show the RX symbol
             mode = VFO_MODE_RX;
+#ifdef ENABLE_APRS_MSG
+            /* APRS forces FUNCTION_RECEIVE: a redraw (e.g. inbox
+             * update) must not reset/cancel the SetEOT sequence a
+             * new message just triggered. */
+            const bool aprsMode = APP_AprsActive();
+#else
+            const bool aprsMode = false;
+#endif
             //if (FUNCTION_IsRx() && gEeprom.RX_VFO == vfo_num) {
-            if (FUNCTION_IsRx() && gEeprom.RX_VFO == vfo_num && VfoState[vfo_num] == VFO_STATE_NORMAL) {
+            if (!aprsMode && FUNCTION_IsRx() && gEeprom.RX_VFO == vfo_num && VfoState[vfo_num] == VFO_STATE_NORMAL) {
 #ifdef ENABLE_FEAT_F4HWN
                 RxBlinkLed = 1;
                 RxBlinkLedCounter = 0;
@@ -830,7 +835,7 @@ void UI_DisplayMain(void)
                     //memcpy(p_line0 + 14, BITMAP_VFO_Default, sizeof(BITMAP_VFO_Default));
                 }
 
-                if(RxBlinkLed == 1)
+                if(RxBlinkLed == 1 && !aprsMode)
                     RxBlinkLed = 2;
             }
 #endif

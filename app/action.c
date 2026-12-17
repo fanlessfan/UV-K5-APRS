@@ -155,6 +155,10 @@ void ACTION_Power(void)
 
 void ACTION_Monitor(void)
 {
+#ifdef ENABLE_APRS_MSG
+    if (APP_AprsActive())
+        return;   /* monitor would steal APRS RX / FM screen */
+#endif
     if (gCurrentFunction != FUNCTION_MONITOR) { // enable the monitor
         RADIO_SelectVfos();
 #ifdef ENABLE_NOAA
@@ -388,16 +392,29 @@ void ACTION_Handle(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 #ifdef ENABLE_FMRADIO
 void ACTION_FM(void)
 {
-#ifdef ENABLE_APRS_MSG
-    if (APP_AprsActive())
-        return;   /* broadcast FM must not steal APRS receive state */
-#endif
+    /* Broadcast FM in APRS mode: broadcast screen foreground
+     * normally, APRS RX listening underneath (BK4819 FSK, gains
+     * zero; APRS has no sound to switch to, audio keeps playing).
+     * A new APRS message brings the APRS screen foreground with
+     * broadcast audio continuing in the background; F+0/side-key
+     * there returns broadcast to the foreground, F+0/EXIT on the
+     * broadcast screen turns it off to the APRS screen. */
     if (gCurrentFunction != FUNCTION_TRANSMIT && gCurrentFunction != FUNCTION_MONITOR)
     {
         gInputBoxIndex = 0;
 
         if (gFmRadioMode) {
+#ifdef ENABLE_APRS_MSG
+            if (APP_AprsActive() && gScreenToDisplay == DISPLAY_MAIN) {
+                /* Broadcast playing in background after a new
+                 * message: bring it back to the foreground. */
+                gRequestDisplayScreen = DISPLAY_FM;
+                return;
+            }
+#endif
             FM_TurnOff();
+            /* gFlagReconfigureVfos tail in ProcessKey re-arms APRS
+             * RX (APP_AprsReconfigure) after this toggle-off. */
             gFlagReconfigureVfos  = true;
             gRequestDisplayScreen = DISPLAY_MAIN;
 
@@ -413,14 +430,22 @@ void ACTION_FM(void)
         RADIO_SetupRegisters(true);
 
         FM_Start();
-
+#ifdef ENABLE_APRS_MSG
+        APP_AprsReconfigure();   /* APRS FSK RX under the broadcast */
+#endif
         gRequestDisplayScreen = DISPLAY_FM;
     }
 }
 
 static void ACTION_Scan_FM(bool bRestart)
 {
-    if (FUNCTION_IsRx())
+    /* APRS forces FUNCTION_RECEIVE; not voice RX, so broadcast
+     * scan/tuning on the foreground FM screen still works. */
+    if (FUNCTION_IsRx()
+#ifdef ENABLE_APRS_MSG
+        && !APP_AprsActive()
+#endif
+    )
         return;
 
     GUI_SelectNextDisplay(DISPLAY_FM);

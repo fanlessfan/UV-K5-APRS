@@ -24,7 +24,8 @@ channel to VFO (F+1) compiled out for reboot persistence
   written to channel EEPROM; save/load map it to FM), so CHIRP data
   is untouched and a power cycle returns to the APRS main screen,
   listening, profile intact. Changing Mode to FM/AM/USB in MENU
-  clears the persistence. F+0 does not open APRS.
+  clears the persistence. F+0 does not open APRS; in APRS mode it
+  opens broadcast FM (below).
 - The **main screen stays**: top = TX VFO frequency/icons as in FM,
   mode indicator reads **AP**, bottom three lines show
   `Own>Dest path`, inbox (or message text), and status
@@ -36,6 +37,25 @@ channel to VFO (F+1) compiled out for reboot persistence
   leaves APRS and restores the RF state. Dual watch, scan, VOX and
   power save are inhibited in APRS mode; frequency/channel keys and
   F+2 (A/B) / F+6 (power) still work and re-arm RX.
+- **Broadcast FM in APRS mode**: F+0 (or a side key assigned to
+  FM) opens the broadcast FM screen/audio at the last station;
+  APRS RX keeps listening underneath and the audio keeps playing
+  (APRS has no sound to switch to). Tuning/scan work on the
+  broadcast screen as in FM mode. A **new valid message only**
+  (not ACK/REJ or a duplicate copy) brings the APRS screen to the
+  foreground and runs the F4HWN **SetEOT** sequence (400/400/
+  500/600 Hz beeps and/or green LED blink per the SetEOT menu
+  setting: 1 beep, 2 LED, 3 both, 0 silent/no blink), each tone
+  briefly muting the broadcast; inbox shows, auto-ack
+  transmits, then broadcast audio resumes in the
+  background on the APRS screen. F+0 there returns broadcast to
+  the foreground; F+0 or EXIT on the broadcast screen turns
+  broadcast off to the APRS screen; EXIT on the APRS screen stays
+  in APRS with broadcast playing. PTT on the broadcast screen
+  exits broadcast without sending (no voice TX); PTT on the APRS
+  screen sends as normal, muting broadcast for the TX burst.
+  Leaving APRS mode turns broadcast off. APRS mode persistence
+  across reboot is unchanged (broadcast does not auto-open).
 - Listens/sends on the **TX VFO frequency and power**, forced
   FM/wide/no CTCSS-DCS/compander-off while in APRS mode (restored on
   exit). Use a simplex channel, e.g. 144.390 MHz or your direct-test
@@ -100,13 +120,13 @@ to the exact stock size). Packed bin needs `crcmod`
 (`pip install crcmod`) or any fw-pack equivalent.
 
 Edition: Broadcast configuration -- broadcast FM on
-(`ENABLE_FMRADIO=1`, F+0 in FM/AM mode; blocked in APRS mode),
+(`ENABLE_FMRADIO=1`, F+0 in FM/AM and APRS modes),
 spectrum/bandscope off, screenshot on
 (`ENABLE_FEAT_F4HWN_SCREENSHOT=1`, K5Viewer screen mirror over
 UART; UART on for CHIRP/k5prog/viewer).
 
-Sizes (default build): flash text 61052 + data 16 = 61068 of 61439
-(web-flasher limit; 371 free); RAM data+bss 6744 of 16384
+Sizes (default build): flash text 61408 + data 16 = 61424 of 61439
+(web-flasher limit; 15 free); RAM data+bss 6744 of 16384
 (screenshot frame buffers). Flash trades for APRS + Broadcast FM
 + screenshot: audio/mic bar, RSSI bar, 1750 Hz tone burst,
 display invert, flashlight, copy channel to VFO, RX/TX timer,
@@ -122,13 +142,24 @@ kept) compiled out.
 2. K5: set ApOwn/ApDst/ApMsg in MENU, Menu -> Mode -> APRS (main
    screen, APRS indicator, bottom info), PTT. Expect red LED ~1 s,
    D75 shows the message, K5 bottom line shows `ACK NN`.
-3. D75 sends a numbered message to Own: K5 beeps once (new message
-   only, not ACK/retransmit copy), inbox shows it, green LED during
-   reception, red auto-ack burst, D75 stops retrying.
+3. D75 sends a numbered message to Own: with SetEOT = 3 the K5
+   runs the SetEOT sequence (400/400/500/600 Hz beeps + green LED
+   blink; new message only, not ACK/retransmit copy; SetEOT = 0
+   stays silent), inbox shows it, red auto-ack burst, D75 stops
+   retrying.
 4. D75 off: K5 retries at 30 s intervals, four transmissions max,
    then `no ack`. Keys responsive throughout except the ~1 s TX;
    EXIT stays in APRS (leave via MENU Mode change).
 5. Invalid profile (clear Own): PTT refuses, nothing transmits.
+6. Broadcast FM: in APRS mode F+0 opens the broadcast screen and
+   audio; D75 sends a new numbered message: APRS screen comes to
+   the foreground, SetEOT sequence over briefly muted broadcast,
+   inbox + auto-ack, broadcast audio resumes in the background. F+0
+   returns broadcast to the foreground; an ACK or duplicate copy
+   does not switch screens. EXIT on the broadcast screen turns
+   broadcast off to the APRS screen; PTT on the broadcast screen
+   does the same without sending; PTT on the APRS screen sends
+   with broadcast muted for the burst, then resumed.
 
 ## Limitations
 
