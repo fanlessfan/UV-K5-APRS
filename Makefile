@@ -31,18 +31,16 @@ ENABLE_CTCSS_TAIL_PHASE_SHIFT   ?= 0
 ENABLE_BOOT_BEEPS               ?= 0
 ENABLE_SHOW_CHARGE_LEVEL        ?= 0
 ENABLE_REVERSE_BAT_SYMBOL       ?= 0
-ENABLE_NO_CODE_SCAN_TIMEOUT     ?= 1
 ENABLE_AM_FIX                   ?= 0
 ENABLE_SQUELCH_MORE_SENSITIVE   ?= 0  # traded for inbox
-ENABLE_FASTER_CHANNEL_SCAN      ?= 1
 ENABLE_RSSI_BAR                 ?= 0  # traded for APRS integrated UI (audio bar already out)
 ENABLE_AUDIO_BAR                ?= 0
 ENABLE_COPY_CHAN_TO_VFO         ?= 0  # traded for APRS reboot persistence flash margin
 ENABLE_REDUCE_LOW_MID_TX_POWER  ?= 0
 ENABLE_BYP_RAW_DEMODULATORS     ?= 0
 ENABLE_BLMIN_TMP_OFF            ?= 0
-ENABLE_SCAN_RANGES              ?= 0
-ENABLE_SCANNER                  ?= 0
+# Ham scanner/channel scan/scan lists removed 2026-12-17 (Fei's cut
+# to fund full-screen APRS inbox); broadcast FM scan untouched.
 
 # ---- CONTRIB MODS ----
 
@@ -149,7 +147,6 @@ ifeq ($(ENABLE_AIRCOPY),1)
 	OBJS += app/aircopy.o
 endif
 OBJS += app/app.o
-OBJS += app/chFrScanner.o
 OBJS += app/common.o
 OBJS += app/dtmf.o
 ifeq ($(ENABLE_REGA),1)
@@ -176,7 +173,6 @@ endif
 ifeq ($(ENABLE_FEAT_F4HWN_GAME), 1)
 OBJS += app/breakout.o
 endif
-OBJS += app/scanner.o
 ifeq ($(ENABLE_UART),1)
 	OBJS += app/uart.o
 endif
@@ -210,7 +206,6 @@ ifeq ($(ENABLE_PWRON_PASSWORD),1)
 endif
 OBJS += ui/main.o
 OBJS += ui/menu.o
-OBJS += ui/scanner.o
 OBJS += ui/status.o
 OBJS += ui/ui.o
 OBJS += ui/welcome.o
@@ -384,9 +379,6 @@ endif
 ifeq ($(ENABLE_REVERSE_BAT_SYMBOL),1)
 	CFLAGS  += -DENABLE_REVERSE_BAT_SYMBOL
 endif
-ifeq ($(ENABLE_NO_CODE_SCAN_TIMEOUT),1)
-	CFLAGS  += -DENABLE_NO_CODE_SCAN_TIMEOUT
-endif
 ifeq ($(ENABLE_AM_FIX),1)
 	CFLAGS  += -DENABLE_AM_FIX
 endif
@@ -395,9 +387,6 @@ ifeq ($(ENABLE_AM_FIX_SHOW_DATA),1)
 endif
 ifeq ($(ENABLE_SQUELCH_MORE_SENSITIVE),1)
 	CFLAGS  += -DENABLE_SQUELCH_MORE_SENSITIVE
-endif
-ifeq ($(ENABLE_FASTER_CHANNEL_SCAN),1)
-	CFLAGS  += -DENABLE_FASTER_CHANNEL_SCAN
 endif
 ifeq ($(ENABLE_BACKLIGHT_ON_RX),1)
 	CFLAGS  += -DENABLE_BACKLIGHT_ON_RX
@@ -425,12 +414,6 @@ ifeq ($(ENABLE_BYP_RAW_DEMODULATORS),1)
 endif
 ifeq ($(ENABLE_BLMIN_TMP_OFF),1)
 	CFLAGS  += -DENABLE_BLMIN_TMP_OFF
-endif
-ifeq ($(ENABLE_SCAN_RANGES),1)
-	CFLAGS  += -DENABLE_SCAN_RANGES
-endif
-ifeq ($(ENABLE_SCANNER),1)
-	CFLAGS  += -DENABLE_SCANNER
 endif
 ifeq ($(ENABLE_DTMF_CALLING),1)
 	CFLAGS  += -DENABLE_DTMF_CALLING

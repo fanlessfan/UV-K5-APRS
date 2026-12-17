@@ -1034,7 +1034,7 @@ typedef struct {
     uint8_t      editLen, editMax, cursor, mode;
     uint8_t      pendKey, pendPos;
     uint32_t     pendAt, keyDownAt;
-    bool         pend, longFired;
+    bool         pend, longFired, editDone;
     am_profile_t backup;
     char         note[19];
 } am_state_t;
@@ -1062,6 +1062,22 @@ static void am_line(uint8_t line, const char *s)
     UI_PrintStringSmallNormal(buf, 0, 0, line);
 }
 
+
+/* Three 18-char rows of text starting at page `line`. */
+static void am_text_rows(uint8_t line, const char *text, uint8_t len)
+{
+    for (uint8_t r = 0; r < 3u; r++) {
+        char row[19];
+        uint8_t at = (uint8_t)(r * 18u), n = 0;
+        while (n < 18u && at + n < len) {
+            row[n] = text[at + n];
+            n++;
+        }
+        row[n] = 0;
+        am_line((uint8_t)(line + r), row);
+    }
+}
+
 static void am_draw(am_state_t *s)
 {
     char buf[40];
@@ -1080,16 +1096,7 @@ static void am_draw(am_state_t *s)
         *o++ = s->mode == 0 ? 'A' : s->mode == 1 ? 'a' : '1';
         *o = 0;
         am_line(0, buf);
-        for (uint8_t r = 0; r < 3u; r++) {
-            char row[19];
-            uint8_t at = (uint8_t)(r * 18u), n = 0;
-            while (n < 18u && at + n < s->editLen) {
-                row[n] = s->edit[at + n];
-                n++;
-            }
-            row[n] = 0;
-            am_line((uint8_t)(1u + r), row);
-        }
+        am_text_rows(1, s->edit, s->editLen);
         /* cursor underline */
         uint8_t cur = s->pend ? s->pendPos : s->cursor;
         if (cur > s->editLen) cur = s->editLen;
@@ -1099,25 +1106,27 @@ static void am_draw(am_state_t *s)
             for (uint8_t i = 0; i < 6u; i++)
                 gFrameBuffer[cy][cx + i] |= 0x80u;
         am_line(6, s->note[0] ? s->note : "MENU save EXIT no");
-#ifdef APRSMSG_DIAG
     } else if (s->screen == AM_SCR_INBOX) {
+        /* Full-screen inbox: modal loop, digits cannot change
+         * frequency. */
+        if (s->inboxSel >= s->inbox.count && s->inbox.count)
+            s->inboxSel = (uint8_t)(s->inbox.count - 1u);
         const am_inbox_msg_t *e = s->inbox.count ?
-            am_inbox_at(&s->inbox, 0) : NULL;
-        char *o = am_put(buf, e ? "From " : "No message");
-        if (e) o = am_put_call(o, e->from, e->fromLen, e->ssid);
+            am_inbox_at(&s->inbox, s->inboxSel) : NULL;
+        char *o = am_put(buf, "INBOX ");
+        o = am_put2(o, e ? (uint8_t)(s->inboxSel + 1u) : 0u);
+        *o++ = '/';
+        o = am_put2(o, s->inbox.count);
         *o = 0;
         am_line(0, buf);
-        for (uint8_t r = 0; r < 3u; r++) {
-            char row[19];
-            uint8_t at = (uint8_t)(r * 18u), n = 0;
-            while (e && n < 18u && at + n < e->len) {
-                row[n] = e->text[at + n];
-                n++;
-            }
-            row[n] = 0;
-            am_line((uint8_t)(1u + r), row);
-        }
-        am_line(6, "6/EXIT back");
+        o = am_put(buf, e ? "From " : "Inbox empty");
+        if (e) o = am_put_call(o, e->from, e->fromLen, e->ssid);
+        *o = 0;
+        am_line(1, buf);
+        am_text_rows(2, e ? e->text : "", e ? e->len : 0);
+        am_line(5, "UP/DN scroll");
+        am_line(6, e ? "MENU reply # new" : "# new EXIT back");
+#ifdef APRSMSG_DIAG
     } else {
 #ifdef APRSMSG_DIAG
         /* Diag v3, * cycles variant 0-5 (counters reset):
@@ -1483,6 +1492,7 @@ static void am_house(am_state_t *s, bool busy)
 static void am_edit_open(am_state_t *s)
 {
     s->backup = s->p;
+    s->editDone = false;
     s->note[0] = 0;
     s->pend = false;
     s->cursor = 0;
@@ -1528,6 +1538,7 @@ static bool am_edit_commit(am_state_t *s)
     s->screen = AM_SCR_MAIN;
     s->note[0] = 0;
     s->dirty = true;
+    s->editDone = true;
     return true;
 }
 
@@ -1688,6 +1699,7 @@ static am_state_t am_s;
 static bool am_loaded;
 static bool am_pending;
 static int8_t am_pending_edit = -1;
+static bool am_pending_inbox;
 static ModulationMode_t am_prevMod = MODULATION_FM;
 static uint8_t am_greenHold, am_busySlots;
 
@@ -1906,26 +1918,15 @@ void APP_AprsTask(void)
     am_step(gScreenToDisplay == DISPLAY_MENU);
 }
 
-/* * toggles inbox list (bottom pages), UP/DOWN scroll,
- * EXIT closes. Returns true when consumed. Opening marks
- * all read (unread/full rej rule). */
+/* * opens the full-screen inbox (modal: digits cannot change
+ * frequency, MENU reply, # compose new, EXIT back). Stock *
+ * DTMF-input/scan is already inhibited in APRS. The modal loop
+ * runs from the 10 ms task via APP_RunAprsMsg, like the editor. */
 bool APP_AprsInboxKey(unsigned key)
 {
-    if (!am_active) return false;
-    am_ensure_loaded();
-    am_state_t *s = &am_s;
-    if (!s->inboxView) {
-        if (key != KEY_STAR) return false;
-        s->inboxView = true;
-        s->inboxSel = 0;
-        am_inbox_mark_read(&s->inbox);
-    } else if (key == KEY_EXIT || key == KEY_STAR) {
-        s->inboxView = false;
-    } else if (key == KEY_UP || key == KEY_DOWN) {
-        int sel = s->inboxSel + (key == KEY_DOWN ? 1 : -1);
-        if (sel >= 0 && sel < s->inbox.count) s->inboxSel = (uint8_t)sel;
-    } else return false;
-    am_redraw();
+    if (!am_active || key != KEY_STAR) return false;
+    am_pending_inbox = true;
+    am_pending = true;
     return true;
 }
 
@@ -1942,29 +1943,6 @@ void APP_AprsDrawBottom(void)
     am_state_t *s = &am_s;
     char buf[24];
     memset(gFrameBuffer[3], 0, 4u * sizeof(gFrameBuffer[3]));
-    if (s->inboxView) {
-        /* Inbox list, one message: "03/16 VA3EFZ-7" + text rows
-         * ('~' = continues). UP newer, DOWN older, EXIT/star back.
-         * Page 6 cleared too: VFO draw puts step size there and
-         * am_line only overwrites its own string width. */
-        if (!s->inbox.count) {
-            am_line(3, "Inbox empty");
-            return;
-        }
-        if (s->inboxSel >= s->inbox.count)
-            s->inboxSel = (uint8_t)(s->inbox.count - 1u);
-        const am_inbox_msg_t *e = am_inbox_at(&s->inbox, s->inboxSel);
-        char *o = am_put2(buf, (uint8_t)(s->inboxSel + 1u));
-        *o++ = '/';
-        o = am_put2(o, s->inbox.count);
-        *o++ = ' ';
-        *am_put_call(o, e->from, e->fromLen, e->ssid) = 0;
-        am_line(3, buf);
-        am_line(4, e->text);
-        am_line(5, e->len > 18u ? e->text + 18 : "");
-        am_line(6, e->len > 36u ? e->text + 36 : "");
-        return;
-    }
     const am_inbox_msg_t *e = s->inbox.count ?
         am_inbox_at(&s->inbox, 0) : NULL;
     am_line(3, am_format_own_dst(buf, &s->p));
@@ -2043,15 +2021,10 @@ void APP_AprsCfgEdit(uint8_t id)
     am_pending = true;
 }
 
-/* Text editor (Own/Dest/Message from MENU). Modal while editing,
- * but APRS RX/ack/retry keep running inside the loop. */
-static void am_run_editor(uint8_t id)
+/* Modal loop shared by text editor and full-screen inbox:
+ * main loop blocked, APRS RX/ack/retry keep running inside. */
+static void am_editor_loop(am_state_t *s)
 {
-    am_ensure_loaded();
-    am_state_t *s = &am_s;
-    s->item = id == AM_CFG_OWN ? AM_ITEM_OWN :
-              id == AM_CFG_DST ? AM_ITEM_DST : AM_ITEM_MSG;
-    am_edit_open(s);
     s->running = true;
     BACKLIGHT_TurnOn();
     am_draw(s);
@@ -2088,9 +2061,118 @@ static void am_run_editor(uint8_t id)
     am_redraw();
 }
 
+/* Text editor (Own/Dest/Message from MENU). */
+static void am_run_editor(uint8_t id)
+{
+    am_ensure_loaded();
+    am_state_t *s = &am_s;
+    s->item = id == AM_CFG_OWN ? AM_ITEM_OWN :
+              id == AM_CFG_DST ? AM_ITEM_DST : AM_ITEM_MSG;
+    am_edit_open(s);
+    am_editor_loop(s);
+}
+
+/* Compose: reply (dst = sender) or new (# in inbox: dest editor
+ * first). Message editor starts empty, full multi-tap keyboard.
+ * MENU commits each stage; final commit sends immediately.
+ * EXIT at any stage restores the original profile (dest/message
+ * unchanged, nothing sent). Returns true if sent. */
+static bool am_compose(const am_inbox_msg_t *reply)
+{
+    am_state_t *s = &am_s;
+    am_profile_t orig = s->p;
+    if (reply) {
+        memcpy(s->p.dst, reply->from, reply->fromLen);
+        s->p.dstLen = reply->fromLen;
+        s->p.dstSsid = reply->ssid;
+    } else {
+        s->item = AM_ITEM_DST;
+        am_edit_open(s);
+        am_editor_loop(s);
+        if (!s->editDone) { s->p = orig; am_save(&s->p); return false; }
+    }
+    s->item = AM_ITEM_MSG;
+    am_edit_open(s);
+    s->editLen = 0;
+    s->cursor = 0;
+    am_editor_loop(s);
+    if (!s->editDone || !s->p.msgLen) {
+        s->p = orig;
+        am_save(&s->p);
+        return false;
+    }
+    am_start_send(s);
+    return true;
+}
+
+/* Full-screen inbox (* on APRS screen): modal, all keys ours,
+ * digits cannot change frequency. UP/DOWN scroll (held repeats),
+ * MENU reply to sender, # compose new, EXIT/star back. Opening
+ * marks all read; a message arriving while open counts read.
+ * Send exits to the APRS screen so ACK status is visible. */
+static void am_run_inbox(void)
+{
+    am_ensure_loaded();
+    am_state_t *s = &am_s;
+    s->inboxView = true;
+    s->inboxSel = 0;
+    am_inbox_mark_read(&s->inbox);
+    s->screen = AM_SCR_INBOX;
+    s->dirty = true;
+    BACKLIGHT_TurnOn();
+    am_draw(s);
+    KEY_Code_t held = KEY_INVALID;
+    uint32_t heldAt = 0;
+    bool wasBackground = am_background;
+    am_background = false;
+    for (;;) {
+        if (am_active) am_step(false);
+        KEY_Code_t key = KEYBOARD_Poll();
+        uint32_t now = am_now_ms();
+        bool act = key != held && key != KEY_INVALID;
+        if (!act && (key == KEY_UP || key == KEY_DOWN) &&
+            (int32_t)(now - heldAt) >= 250) {
+            act = true;   /* held scroll repeat */
+            heldAt = now;
+        }
+        if (key != held) { held = key; heldAt = now; }
+        if (act) {
+            if (key == KEY_EXIT || key == KEY_STAR) break;
+            if (key == KEY_UP || key == KEY_DOWN) {
+                int sel = s->inboxSel + (key == KEY_DOWN ? 1 : -1);
+                if (sel >= 0 && sel < s->inbox.count)
+                    s->inboxSel = (uint8_t)sel;
+                s->dirty = true;
+            } else if (key == KEY_MENU && s->inbox.count) {
+                if (am_compose(am_inbox_at(&s->inbox, s->inboxSel)))
+                    break;
+                s->screen = AM_SCR_INBOX;
+                s->dirty = true;
+            } else if (key == KEY_F) {   /* # compose new */
+                if (am_compose(NULL)) break;
+                s->screen = AM_SCR_INBOX;
+                s->dirty = true;
+            }
+            /* digits and everything else: ignored, no freq change */
+        }
+        if (s->dirty) am_draw(s);
+        SYSTEM_DelayMs(10);
+    }
+    s->inboxView = false;
+    s->screen = AM_SCR_MAIN;
+    am_background = wasBackground;
+    am_irq_latch = 0;
+    am_redraw();
+}
+
 void APP_RunAprsMsg(void)
 {
     am_pending = false;
+    if (am_pending_inbox) {
+        am_pending_inbox = false;
+        am_run_inbox();
+        return;
+    }
     if (am_pending_edit >= 0) {
         uint8_t id = (uint8_t)am_pending_edit;
         am_pending_edit = -1;

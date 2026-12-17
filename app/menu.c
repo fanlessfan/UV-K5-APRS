@@ -22,7 +22,6 @@
 #include "app/dtmf.h"
 #include "app/generic.h"
 #include "app/menu.h"
-#include "app/scanner.h"
 #ifdef ENABLE_APRS_MSG
     #include "app/aprsmsg.h"
 #endif
@@ -78,41 +77,6 @@ uint8_t gUnlockAllTxConfCnt;
         }
     }
 #endif
-
-void MENU_StartCssScan(void)
-{
-    SCANNER_Start(true);
-    gUpdateStatus = true;
-    gCssBackgroundScan = true;
-
-    gRequestDisplayScreen = DISPLAY_MENU;
-}
-
-void MENU_CssScanFound(void)
-{
-    if(gScanCssResultType == CODE_TYPE_DIGITAL || gScanCssResultType == CODE_TYPE_REVERSE_DIGITAL) {
-        gMenuCursor = UI_MENU_GetMenuIdx(MENU_R_DCS);
-    }
-    else if(gScanCssResultType == CODE_TYPE_CONTINUOUS_TONE) {
-        gMenuCursor = UI_MENU_GetMenuIdx(MENU_R_CTCS);
-    }
-
-    MENU_ShowCurrentSetting();
-
-    gUpdateStatus = true;
-    gUpdateDisplay = true;
-}
-
-void MENU_StopCssScan(void)
-{
-    gCssBackgroundScan = false;
-
-#ifdef ENABLE_VOICE
-    gAnotherVoiceID       = VOICE_ID_SCANNING_STOP;
-#endif
-    gUpdateDisplay = true;
-    gUpdateStatus = true;
-}
 
 int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 {
@@ -177,11 +141,6 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
                 break;
         #endif
 
-        case MENU_SC_REV:
-            //*pMin = 0;
-            *pMax = 104;
-            break;
-
         case MENU_ROGER:
             //*pMin = 0;
             *pMax = ARRAY_SIZE(gSubMenu_ROGER) - 1;
@@ -238,9 +197,6 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
         #endif
         case MENU_BCL:
         case MENU_BEEP:
-        case MENU_S_ADD1:
-        case MENU_S_ADD2:
-        case MENU_S_ADD3:
         case MENU_STE:
         case MENU_D_ST:
 #ifdef ENABLE_DTMF_CALLING
@@ -323,13 +279,6 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             *pMax = MR_CHANNEL_LAST;
             break;
 
-        case MENU_SLIST1:
-        case MENU_SLIST2:
-        case MENU_SLIST3:
-            *pMin = -1;
-            *pMax = MR_CHANNEL_LAST;
-            break;
-
         case MENU_SAVE:
             //*pMin = 0;
             *pMax = 5;
@@ -338,11 +287,6 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
         case MENU_MIC:
             //*pMin = 0;
             *pMax = 4;
-            break;
-
-        case MENU_S_LIST:
-            //*pMin = 0;
-            *pMax = 5;
             break;
 
 #ifdef ENABLE_DTMF_CALLING
@@ -672,10 +616,6 @@ void MENU_AcceptSetting(void)
                 break;
         #endif
 
-        case MENU_SC_REV:
-            gEeprom.SCAN_RESUME_MODE = gSubMenuSelection;
-            break;
-
         case MENU_MDF:
             gEeprom.CHANNEL_DISPLAY_MODE = gSubMenuSelection;
             break;
@@ -684,27 +624,6 @@ void MENU_AcceptSetting(void)
             gEeprom.AUTO_KEYPAD_LOCK = gSubMenuSelection;
             gKeyLockCountdown        = gEeprom.AUTO_KEYPAD_LOCK * 30; // 15 seconds step
             break;
-
-        case MENU_S_ADD1:
-            gTxVfo->SCANLIST1_PARTICIPATION = gSubMenuSelection;
-            SETTINGS_UpdateChannel(gTxVfo->CHANNEL_SAVE, gTxVfo, true, false, true);
-            gVfoConfigureMode = VFO_CONFIGURE;
-            gFlagResetVfos    = true;
-            return;
-
-        case MENU_S_ADD2:
-            gTxVfo->SCANLIST2_PARTICIPATION = gSubMenuSelection;
-            SETTINGS_UpdateChannel(gTxVfo->CHANNEL_SAVE, gTxVfo, true, false, true);
-            gVfoConfigureMode = VFO_CONFIGURE;
-            gFlagResetVfos    = true;
-            return;
-
-        case MENU_S_ADD3:
-            gTxVfo->SCANLIST3_PARTICIPATION = gSubMenuSelection;
-            SETTINGS_UpdateChannel(gTxVfo->CHANNEL_SAVE, gTxVfo, true, false, true);
-            gVfoConfigureMode = VFO_CONFIGURE;
-            gFlagResetVfos    = true;
-            return;
 
         case MENU_STE:
             gEeprom.TAIL_TONE_ELIMINATION = gSubMenuSelection;
@@ -736,10 +655,6 @@ void MENU_AcceptSetting(void)
 
         case MENU_1_CALL:
             gEeprom.CHAN_1_CALL = gSubMenuSelection;
-            break;
-
-        case MENU_S_LIST:
-            gEeprom.SCAN_LIST_DEFAULT = gSubMenuSelection;
             break;
 
         #ifdef ENABLE_ALARM
@@ -1062,11 +977,6 @@ void MENU_ShowCurrentSetting(void)
             uint8_t code = gTxVfo->freq_config_RX.Code;
             int menuid = UI_MENU_GetCurrentMenuId();
 
-            if(gScanUseCssResult) {
-                gScanUseCssResult = false;
-                type = gScanCssResultType;
-                code = gScanCssResultCode;
-            }
             if((menuid==MENU_R_CTCS) ^ (type==CODE_TYPE_CONTINUOUS_TONE)) { //not the same type
                 gSubMenuSelection = 0;
                 break;
@@ -1195,28 +1105,12 @@ void MENU_ShowCurrentSetting(void)
             break;
 #endif
 
-        case MENU_SC_REV:
-            gSubMenuSelection = gEeprom.SCAN_RESUME_MODE;
-            break;
-
         case MENU_MDF:
             gSubMenuSelection = gEeprom.CHANNEL_DISPLAY_MODE;
             break;
 
         case MENU_AUTOLK:
             gSubMenuSelection = gEeprom.AUTO_KEYPAD_LOCK;
-            break;
-
-        case MENU_S_ADD1:
-            gSubMenuSelection = gTxVfo->SCANLIST1_PARTICIPATION;
-            break;
-
-        case MENU_S_ADD2:
-            gSubMenuSelection = gTxVfo->SCANLIST2_PARTICIPATION;
-            break;
-
-        case MENU_S_ADD3:
-            gSubMenuSelection = gTxVfo->SCANLIST3_PARTICIPATION;
             break;
 
         case MENU_STE:
@@ -1243,16 +1137,6 @@ void MENU_ShowCurrentSetting(void)
 
         case MENU_1_CALL:
             gSubMenuSelection = gEeprom.CHAN_1_CALL;
-            break;
-
-        case MENU_S_LIST:
-            gSubMenuSelection = gEeprom.SCAN_LIST_DEFAULT;
-            break;
-
-        case MENU_SLIST1:
-        case MENU_SLIST2:
-        case MENU_SLIST3:
-            gSubMenuSelection = RADIO_FindNextChannel(0, 1, true, UI_MENU_GetCurrentMenuId() - MENU_SLIST1 + 1);
             break;
 
         #ifdef ENABLE_ALARM
@@ -1658,7 +1542,6 @@ static void MENU_Key_EXIT(bool bKeyPressed, bool bKeyHeld)
 
     gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
 
-    if (!gCssBackgroundScan)
     {
         /* Backlight related menus set full brightness. Set it back to the configured value,
            just in case we are exiting from one of them. */
@@ -1696,16 +1579,6 @@ static void MENU_Key_EXIT(bool bKeyPressed, bool bKeyHeld)
         {
             BACKLIGHT_TurnOff();    // turn the backlight OFF
         }
-    }
-    else
-    {
-        MENU_StopCssScan();
-
-        #ifdef ENABLE_VOICE
-            gAnotherVoiceID   = VOICE_ID_SCANNING_STOP;
-        #endif
-
-        gRequestDisplayScreen = DISPLAY_MENU;
     }
 
     gPttWasReleased = true;
@@ -1836,8 +1709,6 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
         }
     }
 
-    SCANNER_Stop();
-
     #ifdef ENABLE_VOICE
         if (UI_MENU_GetCurrentMenuId() == MENU_SCR)
             gAnotherVoiceID = (gSubMenuSelection == 0) ? VOICE_ID_SCRAMBLER_OFF : VOICE_ID_SCRAMBLER_ON;
@@ -1874,34 +1745,14 @@ static void MENU_Key_STAR(const bool bKeyPressed, const bool bKeyHeld)
         return;
     }
 
-    RADIO_SelectVfos();
-
-    #ifdef ENABLE_NOAA
-        if (!IS_NOAA_CHANNEL(gRxVfo->CHANNEL_SAVE) && gRxVfo->Modulation == MODULATION_FM)
-    #else
-        if (gRxVfo->Modulation ==  MODULATION_FM)
-    #endif
-    {
-        if ((UI_MENU_GetCurrentMenuId() == MENU_R_CTCS || UI_MENU_GetCurrentMenuId() == MENU_R_DCS) && gIsInSubMenu)
-        {   // scan CTCSS or DCS to find the tone/code of the incoming signal
-            if (!SCANNER_IsScanning())
-                MENU_StartCssScan();
-            else
-                MENU_StopCssScan();
-        }
-
-        gPttWasReleased = true;
-        return;
-    }
-
+    /* CTCSS/DCS scan on * removed 2026-12-17: inert in menu
+     * (channel-name editing above still uses * for '-'). */
     gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
 }
 
 static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 {
-    uint8_t VFO;
     uint8_t Channel;
-    bool    bCheckScanList;
 
     if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME && gIsInSubMenu && edit_index >= 0)
     {   // change the character
@@ -1938,10 +1789,6 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
     if (!bKeyPressed)
         return;
 
-    if (SCANNER_IsScanning()) {
-        return;
-    }
-
     if (!gIsInSubMenu)
     {
         gMenuCursor = NUMBER_AddWithWraparound(gMenuCursor, -Direction, 0, gMenuListCount - 1);
@@ -1977,27 +1824,11 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
         return;
     }
 
-    VFO = 0;
-
     switch (UI_MENU_GetCurrentMenuId())
     {
         case MENU_DEL_CH:
         case MENU_1_CALL:
         case MENU_MEM_NAME:
-            bCheckScanList = false;
-            break;
-
-        case MENU_SLIST3:
-            bCheckScanList = true;
-            VFO = 3;
-            break;
-        case MENU_SLIST2:
-            bCheckScanList = true;
-            VFO = 2;
-            break;
-        case MENU_SLIST1:
-            bCheckScanList = true;
-            VFO = 1;
             break;
 
         default:
@@ -2006,7 +1837,7 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
             return;
     }
 
-    Channel = RADIO_FindNextChannel(gSubMenuSelection + Direction, Direction, bCheckScanList, VFO);
+    Channel = RADIO_FindNextChannel(gSubMenuSelection + Direction, Direction, false, 0);
     if (Channel != 0xFF)
         gSubMenuSelection = Channel;
 

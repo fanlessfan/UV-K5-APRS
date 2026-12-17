@@ -42,7 +42,6 @@ const uint16_t    key_repeat_delay_10ms            =   400 / 10;   // 400ms
 const uint16_t    key_repeat_10ms                  =    80 / 10;   // 80ms .. MUST be less than 'key_repeat_delay'
 const uint16_t    key_debounce_10ms                =    20 / 10;   // 20ms
 
-const uint8_t     scan_delay_10ms                  =   210 / 10;   // 210ms
 
 #ifdef ENABLE_FEAT_F4HWN
     const uint16_t    dual_watch_count_after_tx_10ms   =  420;         // 4.2 sec after TX ends
@@ -63,13 +62,6 @@ const uint8_t     scan_delay_10ms                  =   210 / 10;   // 210ms
 #endif
 const uint16_t    dual_watch_count_toggle_10ms     =   100 / 10;   // 100ms between VFO toggles
 
-const uint16_t    scan_pause_delay_in_1_10ms       =  5000 / 10;   // 5 seconds
-const uint16_t    scan_pause_delay_in_2_10ms       =   500 / 10;   // 500ms
-const uint16_t    scan_pause_delay_in_3_10ms       =   200 / 10;   // 200ms
-const uint16_t    scan_pause_delay_in_4_10ms       =   300 / 10;   // 300ms
-const uint16_t    scan_pause_delay_in_5_10ms       =  1000 / 10;   // 1 sec
-const uint16_t    scan_pause_delay_in_6_10ms       =   100 / 10;   // 100ms
-const uint16_t    scan_pause_delay_in_7_10ms       =  3600 / 10;   // 3.6 seconds
 
 const uint16_t    battery_save_count_10ms          = 10000 / 10;   // 10 seconds
 
@@ -164,7 +156,6 @@ uint16_t          gEEPROM_1F8A;
 uint16_t          gEEPROM_1F8C;
 
 ChannelAttributes_t gMR_ChannelAttributes[FREQ_CHANNEL_LAST + 1];
-bool                gMR_ChannelExclude[FREQ_CHANNEL_LAST + 1];
 
 volatile uint16_t gBatterySaveCountdown_10ms = battery_save_count_10ms;
 
@@ -218,11 +209,6 @@ uint8_t           gVFO_RSSI_bar_level[2];
 
 uint8_t           gReducedService;
 uint8_t           gBatteryVoltageIndex;
-bool              gCssBackgroundScan;
-
-volatile bool     gScheduleScanListen = true;
-volatile uint16_t gScanPauseDelayIn_10ms;
-
 #if defined(ENABLE_ALARM) || defined(ENABLE_TX1750)
     AlarmState_t  gAlarmState;
 #endif
@@ -262,7 +248,6 @@ bool              g_SquelchLost;
 volatile uint16_t gFlashLightBlinkCounter;
 
 bool              gFlagEndTransmission;
-uint8_t           gNextMrChannel;
 ReceptionMode_t   gRxReceptionMode;
 
 bool              gRxVfoIsActive;
@@ -274,8 +259,6 @@ bool              gKeyBeingHeld;
 bool              gPttIsPressed;
 uint8_t           gPttDebounceCounter;
 uint8_t           gMenuListCount;
-uint8_t           gBackup_CROSS_BAND_RX_TX;
-uint8_t           gScanDelay_10ms;
 uint8_t           gFSKWriteIndex;
 
 #ifdef ENABLE_NOAA

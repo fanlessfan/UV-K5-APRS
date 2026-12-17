@@ -25,7 +25,6 @@
     #include "app/aircopy.h"
 #endif
 #include "app/app.h"
-#include "app/chFrScanner.h"
 #include "app/dtmf.h"
 #ifdef ENABLE_FLASHLIGHT
     #include "app/flashlight.h"
@@ -39,7 +38,6 @@
 #ifdef ENABLE_APRS_MSG
     #include "app/aprsmsg.h"
 #endif
-#include "app/scanner.h"
 #ifdef ENABLE_UART
     #include "app/uart.h"
 #endif
@@ -92,7 +90,6 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld);
 void (*ProcessKeysFunctions[])(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld) = {
     [DISPLAY_MAIN] = &MAIN_ProcessKeys,
     [DISPLAY_MENU] = &MENU_ProcessKeys,
-    [DISPLAY_SCANNER] = &SCANNER_ProcessKeys,
 
 #ifdef ENABLE_FMRADIO
     [DISPLAY_FM] = &FM_ProcessKeys,
@@ -117,8 +114,7 @@ static void CheckForIncoming(void)
 
     // squelch is open
 
-    if (gScanStateDir == SCAN_OFF)
-    {   // not RF scanning
+    {
         if (gEeprom.DUAL_WATCH == DUAL_WATCH_OFF)
         {   // dual watch is disabled
 
@@ -158,21 +154,6 @@ static void CheckForIncoming(void)
         gDualWatchActive = false;
         gUpdateStatus    = true;
     }
-    else
-    {   // RF scanning
-        if (gRxReceptionMode != RX_MODE_NONE)
-        {
-            if (gCurrentFunction != FUNCTION_INCOMING)
-            {
-                FUNCTION_Select(FUNCTION_INCOMING);
-                //gUpdateDisplay = true;
-            }
-            return;
-        }
-
-        gScanPauseDelayIn_10ms = scan_pause_delay_in_3_10ms;
-        gScheduleScanListen    = false;
-    }
 
     gRxReceptionMode = RX_MODE_DETECTED;
 
@@ -197,7 +178,7 @@ static void HandleIncoming(void)
         return;
     }
 
-    bool bFlag = (gScanStateDir == SCAN_OFF && gCurrentCodeType == CODE_TYPE_OFF);
+    bool bFlag = (gCurrentCodeType == CODE_TYPE_OFF);
 
 #ifdef ENABLE_NOAA
     if (IS_NOAA_CHANNEL(gRxVfo->CHANNEL_SAVE) && gNOAACountdown_10ms > 0) {
@@ -220,7 +201,7 @@ static void HandleIncoming(void)
         return;
 
 #ifdef ENABLE_DTMF_CALLING
-    if (gScanStateDir == SCAN_OFF && (gRxVfo->DTMF_DECODING_ENABLE || gSetting_KILLED)) {
+    if ((gRxVfo->DTMF_DECODING_ENABLE || gSetting_KILLED)) {
 
         // DTMF DCD is enabled
         DTMF_HandleRequest();
@@ -256,15 +237,6 @@ static void HandleReceive(void)
 
     if (gFlagTailNoteEliminationComplete)
     {
-        Mode = END_OF_RX_MODE_END;
-        goto Skip;
-    }
-
-    if (gScanStateDir != SCAN_OFF && IS_FREQ_CHANNEL(gNextMrChannel))
-    { // we are scanning in the frequency mode
-        if (g_SquelchLost)
-            return;
-
         Mode = END_OF_RX_MODE_END;
         goto Skip;
     }
@@ -391,76 +363,6 @@ Skip:
 
             gUpdateDisplay = true;
 
-            if (gScanStateDir != SCAN_OFF)
-            {
-
-                /*
-                switch (gEeprom.SCAN_RESUME_MODE)
-                {
-                    case SCAN_RESUME_TO:
-                        break;
-
-                    case SCAN_RESUME_CO:
-                        gScanPauseDelayIn_10ms = scan_pause_delay_in_7_10ms;
-                        gScheduleScanListen    = false;
-                        break;
-
-                    case SCAN_RESUME_SE:
-                        CHFRSCANNER_Stop();
-                        break;
-                }
-                */
-
-                if(gEeprom.SCAN_RESUME_MODE < 81)
-                {
-                    if(gEeprom.SCAN_RESUME_MODE == 0)
-                    {
-                        CHFRSCANNER_Stop();
-                    }
-                    else
-                    {
-                        gScanPauseDelayIn_10ms = gEeprom.SCAN_RESUME_MODE * (250 / 10); // 250ms
-                        gScheduleScanListen    = false;
-                    }
-                }
-
-                /*
-                if(gEeprom.SCAN_RESUME_MODE < 2)
-                {
-                    gScanPauseDelayIn_10ms = scan_pause_delay_in_6_10ms + (scan_pause_delay_in_6_10ms * 24 * gEeprom.SCAN_RESUME_MODE);
-                    gScheduleScanListen    = false;
-
-                }
-                else if(gEeprom.SCAN_RESUME_MODE == 2)
-                {
-                    CHFRSCANNER_Stop();
-                }
-                */
-
-                /*
-                switch (gEeprom.SCAN_RESUME_MODE)
-                {
-                    case 0:
-                        gScanPauseDelayIn_10ms = scan_pause_delay_in_6_10ms;
-                        gScheduleScanListen    = false;
-                        break;
-
-                    case 1:
-                        gScanPauseDelayIn_10ms = scan_pause_delay_in_2_10ms * 5;
-                        gScheduleScanListen    = false;
-                        break;
-
-                    case 26:
-                        CHFRSCANNER_Stop();
-                        break;
-
-                    //default:
-                    //    gScanPauseDelayIn_10ms = scan_pause_delay_in_5_10ms * (gEeprom.SCAN_RESUME_MODE - 1) * 5;
-                    //    break;
-                }
-                */
-            }
-
             break;
 
         case END_OF_RX_MODE_TTE:
@@ -532,9 +434,6 @@ void APP_StartListening(FUNCTION_Type_t function)
         BACKLIGHT_TurnOn();
     }
 
-    if (gScanStateDir != SCAN_OFF)
-        CHFRSCANNER_Found();
-
 #ifdef ENABLE_NOAA
     if (IS_NOAA_CHANNEL(gRxVfo->CHANNEL_SAVE) && gIsNoaaMode) {
         gRxVfo->CHANNEL_SAVE        = gNoaaChannel + NOAA_CHANNEL_FIRST;
@@ -547,9 +446,8 @@ void APP_StartListening(FUNCTION_Type_t function)
     }
 #endif
 
-    if (gScanStateDir == SCAN_OFF &&
-        gEeprom.DUAL_WATCH != DUAL_WATCH_OFF)
-    {   // not scanning, dual watch is enabled
+    if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF)
+    {   // dual watch is enabled
 
         gDualWatchCountdown_10ms = dual_watch_count_after_2_10ms;
         gScheduleDualWatch       = false;
@@ -660,9 +558,6 @@ static void DualwatchAlternate(void)
 
 static void CheckRadioInterrupts(void)
 {
-    if (SCANNER_IsScanning())
-        return;
-
     while (BK4819_ReadRegister(BK4819_REG_0C) & 1u) { // BK chip interrupt request
         // clear interrupts
         BK4819_WriteRegister(BK4819_REG_02, 0);
@@ -861,9 +756,6 @@ static void HandleVox(void)
     if (gCurrentFunction == FUNCTION_RECEIVE || gCurrentFunction == FUNCTION_MONITOR)
         return;
 
-    if (gScanStateDir != SCAN_OFF)
-        return;
-
     if (gVOX_NoiseDetected) {
         if (g_VOX_Lost)
             gVoxStopCountdown_10ms = vox_stop_count_down_10ms;
@@ -1021,15 +913,6 @@ void APP_Update(void)
         return;
 #endif
 
-#ifdef ENABLE_VOICE
-    if (!SCANNER_IsScanning() && gScanStateDir != SCAN_OFF && gScheduleScanListen && !gPttIsPressed && gVoiceWriteIndex == 0)
-#else
-    if (!SCANNER_IsScanning() && gScanStateDir != SCAN_OFF && gScheduleScanListen && !gPttIsPressed)
-#endif
-    {   // scanning
-        CHFRSCANNER_ContinueScanning();
-    }
-
 #ifdef ENABLE_NOAA
 #ifdef ENABLE_VOICE
         if (gEeprom.DUAL_WATCH == DUAL_WATCH_OFF && gIsNoaaMode && gScheduleNOAA && gVoiceWriteIndex == 0)
@@ -1046,13 +929,12 @@ void APP_Update(void)
 #endif
 
     // toggle between the VFO's if dual watch is enabled
-    if (!SCANNER_IsScanning()
+    if (
 #ifdef ENABLE_APRS_MSG
-        && !APP_AprsActive()
+        !APP_AprsActive() &&
 #endif
-        && gEeprom.DUAL_WATCH != DUAL_WATCH_OFF
+        gEeprom.DUAL_WATCH != DUAL_WATCH_OFF
         && gScheduleDualWatch
-        && gScanStateDir == SCAN_OFF
         && !gPttIsPressed
         && gCurrentFunction != FUNCTION_POWER_SAVE
 #ifdef ENABLE_VOICE
@@ -1072,7 +954,6 @@ void APP_Update(void)
         }
 
         gRxVfoIsActive     = false;
-        gScanPauseMode     = false;
         gRxReceptionMode   = RX_MODE_NONE;
         gScheduleDualWatch = false;
     }
@@ -1106,8 +987,6 @@ void APP_Update(void)
             || APP_AprsActive()
 #endif
             || gEeprom.BATTERY_SAVE == 0
-            || gScanStateDir != SCAN_OFF
-            || gCssBackgroundScan
             || gScreenToDisplay != DISPLAY_MAIN
 #ifdef ENABLE_FMRADIO
             || gFmRadioMode
@@ -1143,9 +1022,7 @@ void APP_Update(void)
                 BK4819_EnableVox(gEeprom.VOX1_THRESHOLD, gEeprom.VOX0_THRESHOLD);
 #endif
 
-            if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF &&
-                gScanStateDir == SCAN_OFF &&
-                !gCssBackgroundScan)
+            if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF)
             {   // dual watch mode, toggle between the two VFO's
                 DualwatchAlternate();
                 goToSleep = false;
@@ -1156,8 +1033,8 @@ void APP_Update(void)
             gPowerSave_10ms = power_save1_10ms; // come back here in a bit
             gRxIdleMode     = false;            // RX is awake
         }
-        else if (gEeprom.DUAL_WATCH == DUAL_WATCH_OFF || gScanStateDir != SCAN_OFF || gCssBackgroundScan || goToSleep)
-        {   // dual watch mode off or scanning or rssi update request
+        else if (gEeprom.DUAL_WATCH == DUAL_WATCH_OFF || goToSleep)
+        {   // dual watch mode off or rssi update request
             // go back to sleep
 
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
@@ -1534,7 +1411,6 @@ void APP_TimeSlice10ms(void)
 #endif
 
 
-    SCANNER_TimeSlice10ms();
 
 #ifdef ENABLE_AIRCOPY
     if (gScreenToDisplay == DISPLAY_AIRCOPY && gAircopyState == AIRCOPY_TRANSFER && gAirCopyIsSendMode == 1) {
@@ -1639,7 +1515,7 @@ void APP_TimeSlice500ms(void)
     }
 #endif
 
-    if (gBacklightCountdown_500ms > 0 && !gAskToSave && !gCssBackgroundScan
+    if (gBacklightCountdown_500ms > 0 && !gAskToSave
         // don't turn off backlight if user is in backlight menu option
         && !(gScreenToDisplay == DISPLAY_MENU && (UI_MENU_GetCurrentMenuId() == MENU_ABR || UI_MENU_GetCurrentMenuId() == MENU_ABR_MAX))
         && --gBacklightCountdown_500ms == 0
@@ -1737,9 +1613,9 @@ void APP_TimeSlice500ms(void)
         #endif
     }
 
-    if (!gCssBackgroundScan && gScanStateDir == SCAN_OFF && !SCANNER_IsScanning()
+    if (
 #ifdef ENABLE_FMRADIO
-        && (gFM_ScanState == FM_SCAN_OFF || gAskToSave)
+        (gFM_ScanState == FM_SCAN_OFF || gAskToSave)
 #endif
 #ifdef ENABLE_AIRCOPY
         && gScreenToDisplay != DISPLAY_AIRCOPY
@@ -1762,16 +1638,6 @@ void APP_TimeSlice500ms(void)
             if (gInputBoxIndex > 0 || gDTMF_InputMode) {
                 AUDIO_PlayBeep(BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL);
             }
-/*
-            if (SCANNER_IsScanning()) {
-                BK4819_StopScan();
-
-                RADIO_ConfigureChannel(0, VFO_CONFIGURE_RELOAD);
-                RADIO_ConfigureChannel(1, VFO_CONFIGURE_RELOAD);
-
-                RADIO_SetupRegisters(true);
-            }
-*/
             DTMF_clear_input_box();
 
             gWasFKeyPressed  = false;
@@ -1791,11 +1657,7 @@ void APP_TimeSlice500ms(void)
             }
 #endif
 
-            if (disp == DISPLAY_INVALID
-#ifdef ENABLE_NO_CODE_SCAN_TIMEOUT
-                && !SCANNER_IsScanning()
-#endif
-            ) {
+            if (disp == DISPLAY_INVALID) {
                 disp = DISPLAY_MAIN;
             }
 
@@ -1817,7 +1679,6 @@ void APP_TimeSlice500ms(void)
     }
 
     BATTERY_TimeSlice500ms();
-    SCANNER_TimeSlice500ms();
     UI_MAIN_TimeSlice500ms();
 
 #ifdef ENABLE_DTMF_CALLING
@@ -1933,7 +1794,7 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             SETTINGS_SaveChannel(gTxVfo->CHANNEL_SAVE, gEeprom.TX_VFO, gTxVfo, flagSaveChannel);
             flagSaveChannel = false;
 
-            if (!SCANNER_IsScanning() && gVfoConfigureMode == VFO_CONFIGURE_NONE)
+            if (gVfoConfigureMode == VFO_CONFIGURE_NONE)
                 // gVfoConfigureMode is so as we don't wipe out previously setting this variable elsewhere
                 gVfoConfigureMode = VFO_CONFIGURE;
         }
@@ -1962,9 +1823,6 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 
             if (gMonitor)
                 ACTION_Monitor(); //turn off the monitor
-#ifdef ENABLE_SCAN_RANGES
-            gScanRangeStart = 0;
-#endif
         }
 
         if (gScreenToDisplay == DISPLAY_MENU)       // 1of11
@@ -2033,15 +1891,6 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             AUDIO_PlayBeep(BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL);
             gKeypadLocked  = 4;          // 2 seconds
             gUpdateDisplay = true;
-            return;
-        }
-    }
-
-    if (Key <= KEY_9 || Key == KEY_F) {
-        //if (gScanStateDir != SCAN_OFF || gCssBackgroundScan) { // FREQ/CTCSS/DCS scanning
-        if (gCssBackgroundScan) { // FREQ/CTCSS/DCS scanning
-            if (bKeyPressed && !bKeyHeld)
-                AUDIO_PlayBeep(BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL);
             return;
         }
     }
@@ -2161,16 +2010,18 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         ProcessKeysFunctions[gScreenToDisplay](Key, bKeyPressed, bKeyHeld);
     }
 #endif
-    else if (!SCANNER_IsScanning()
 #ifdef ENABLE_AIRCOPY
-            && gScreenToDisplay != DISPLAY_AIRCOPY
-#endif
-    ) {
+    else if (gScreenToDisplay != DISPLAY_AIRCOPY) {
         ACTION_Handle(Key, bKeyPressed, bKeyHeld);
     }
     else if (!bKeyHeld && bKeyPressed) {
         gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
     }
+#else
+    else {
+        ACTION_Handle(Key, bKeyPressed, bKeyHeld);
+    }
+#endif
 
 Skip:
     if (gBeepToPlay != BEEP_NONE) {
@@ -2219,7 +2070,7 @@ Skip:
         {
             SETTINGS_SaveChannel(gTxVfo->CHANNEL_SAVE, gEeprom.TX_VFO, gTxVfo, gRequestSaveChannel);
 
-            if (!SCANNER_IsScanning() && gVfoConfigureMode == VFO_CONFIGURE_NONE)
+            if (gVfoConfigureMode == VFO_CONFIGURE_NONE)
                 // gVfoConfigureMode is so as we don't wipe out previously setting this variable elsewhere
                 gVfoConfigureMode = VFO_CONFIGURE;
         }

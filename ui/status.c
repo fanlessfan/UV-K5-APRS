@@ -16,11 +16,9 @@
 
 #include <string.h>
 
-#include "app/chFrScanner.h"
 #ifdef ENABLE_FMRADIO
     #include "app/fm.h"
 #endif
-#include "app/scanner.h"
 #include "bitmaps.h"
 #include "driver/keyboard.h"
 #include "driver/st7565.h"
@@ -66,7 +64,7 @@ void UI_DisplayStatus()
 
 #ifdef ENABLE_NOAA
     // NOAA indicator
-    if (!(gScanStateDir != SCAN_OFF || SCANNER_IsScanning()) && gIsNoaaMode) { // NOASS SCAN indicator
+    if (gIsNoaaMode) { // NOAA indicator
         memcpy(line + x, BITMAP_NOAA, sizeof(BITMAP_NOAA));
     }
     // Power Save indicator
@@ -91,38 +89,7 @@ void UI_DisplayStatus()
     }
     else
 #endif
-    { // SCAN indicator
-        if (gScanStateDir != SCAN_OFF || SCANNER_IsScanning()) {
-            if (IS_MR_CHANNEL(gNextMrChannel) && !SCANNER_IsScanning()) { // channel mode
-                switch(gEeprom.SCAN_LIST_DEFAULT) {
-                    case 0:
-                        memcpy(line + 0, BITMAP_ScanList0, sizeof(BITMAP_ScanList0));
-                        break;
-                    case 1: 
-                        memcpy(line + 0, BITMAP_ScanList1, sizeof(BITMAP_ScanList1));
-                        break;
-                    case 2:
-                        memcpy(line + 0, BITMAP_ScanList2, sizeof(BITMAP_ScanList2));
-                        break;
-                    case 3:
-                        memcpy(line + 0, BITMAP_ScanList3, sizeof(BITMAP_ScanList3));
-                        break;
-                    case 4:
-                        memcpy(line + 0, BITMAP_ScanList123, sizeof(BITMAP_ScanList123));
-                        break;
-                    case 5:
-                        memcpy(line + 0, BITMAP_ScanListAll, sizeof(BITMAP_ScanListAll));
-                        break;
-                }
-            }
-            else {  // frequency mode
-                memcpy(line + x + 1, gFontS, sizeof(gFontS));
-                //UI_PrintStringSmallBufferNormal("S", line + x + 1);
-            }
-            x1 = x + 10;
-        }
-    }
-    x += 10;  // font character width
+    x += 10;  // font character width (scan indicator removed)
 
     #ifdef ENABLE_FEAT_F4HWN_DEBUG
         // Only for debug
@@ -142,7 +109,7 @@ void UI_DisplayStatus()
         x += sizeof(BITMAP_VoicePrompt);
         #endif
 
-        if(!SCANNER_IsScanning()) {
+        {
         #ifdef ENABLE_FEAT_F4HWN_RX_TX_TIMER
             if(gCurrentFunction == FUNCTION_TRANSMIT && gSetting_set_tmr == true)
             {

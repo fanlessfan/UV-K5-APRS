@@ -102,8 +102,6 @@ extern const uint16_t        key_repeat_delay_10ms;
 extern const uint16_t        key_repeat_10ms;
 extern const uint16_t        key_debounce_10ms;
 
-extern const uint8_t         scan_delay_10ms;
-
 extern const uint16_t        battery_save_count_10ms;
 
 extern const uint16_t        power_save1_10ms;
@@ -126,14 +124,6 @@ extern const uint16_t        dual_watch_count_noaa_10ms;
 #ifdef ENABLE_VOX
     extern const uint16_t    dual_watch_count_after_vox_10ms;
 #endif
-
-extern const uint16_t        scan_pause_delay_in_1_10ms;
-extern const uint16_t        scan_pause_delay_in_2_10ms;
-extern const uint16_t        scan_pause_delay_in_3_10ms;
-extern const uint16_t        scan_pause_delay_in_4_10ms;
-extern const uint16_t        scan_pause_delay_in_5_10ms;
-extern const uint16_t        scan_pause_delay_in_6_10ms;
-extern const uint16_t        scan_pause_delay_in_7_10ms;
 
 //extern const uint16_t        gMax_bat_v;
 //extern const uint16_t        gMin_bat_v;
@@ -230,7 +220,6 @@ typedef union {
 } ChannelAttributes_t;
 
 extern ChannelAttributes_t   gMR_ChannelAttributes[207];
-extern bool                  gMR_ChannelExclude[207];
 
 extern volatile uint16_t     gBatterySaveCountdown_10ms;
 
@@ -283,20 +272,6 @@ extern uint8_t               gVFO_RSSI_bar_level[2];
 extern uint8_t               gReducedService;
 extern uint8_t               gBatteryVoltageIndex;
 
-// we are searching CTCSS/DCS inside RX ctcss/dcs menu
-extern bool         gCssBackgroundScan;
-
-
-enum
-{
-    SCAN_REV = -1,
-    SCAN_OFF =  0,
-    SCAN_FWD = +1
-};
-
-extern volatile bool     gScheduleScanListen;
-extern volatile uint16_t gScanPauseDelayIn_10ms;
-
 extern AlarmState_t          gAlarmState;
 extern uint16_t              gMenuCountdown;
 extern bool                  gPttWasReleased;
@@ -336,7 +311,6 @@ extern bool                  g_SquelchLost;
 extern volatile uint16_t     gFlashLightBlinkCounter;
 
 extern bool                  gFlagEndTransmission;
-extern uint8_t               gNextMrChannel;
 extern ReceptionMode_t       gRxReceptionMode;
 
  //TRUE when dual watch is momentarly suspended and RX_VFO is locked to either last TX or RX
@@ -347,8 +321,6 @@ extern bool                  gKeyBeingHeld;
 extern bool                  gPttIsPressed;
 extern uint8_t               gPttDebounceCounter;
 extern uint8_t               gMenuListCount;
-extern uint8_t               gBackup_CROSS_BAND_RX_TX;
-extern uint8_t               gScanDelay_10ms;
 extern uint8_t               gFSKWriteIndex;
 #ifdef ENABLE_NOAA
     extern bool              gIsNoaaMode;

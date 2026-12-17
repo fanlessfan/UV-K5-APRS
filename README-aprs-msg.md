@@ -45,7 +45,7 @@ channel to VFO (F+1) compiled out for reboot persistence
   open (TX defers until back on the main screen).
 - **EXIT** on the main screen does not leave APRS. Only changing
   Mode -> FM in MENU (or the demodulator-cycle side key)
-  leaves APRS and restores the RF state. Dual watch, scan, VOX and
+  leaves APRS and restores the RF state. Dual watch, VOX and
   power save are inhibited in APRS mode; frequency/channel keys and
   F+2 (A/B) / F+6 (power) still work and re-arm RX.
 - **Broadcast FM in APRS mode**: F+0 (or a side key assigned to
@@ -79,16 +79,22 @@ ApPath, ApLvl, ApTwst, ApNum, ApMsg**. Value items work like any
 menu setting (MENU, UP/DOWN, MENU). Text items (ApOwn/ApDst/ApMsg):
 MENU, MENU opens the multi-tap editor; MENU saves, EXIT cancels.
 PTT on the main screen sends. Inbox holds the last 16 messages
-(RAM only), newest shown on the bottom line. **\*** toggles
-the inbox list in the bottom lines (stock \* DTMF-input/scan
-is inhibited in APRS; digit keys incl. 6 stay frequency entry
-as in FM):
-`03/16 VA3EFZ-7` plus the message text; UP = newer, DOWN =
-older, EXIT/\* back. Opening the list marks all read; if all
-16 slots are unread, a new numbered message gets `rejNN`
-(not stored, no alert) like the K1/D75, unnumbered is ignored;
-otherwise the oldest read message is overwritten. A duplicate
-copy is acked again without alert or a second slot.
+(RAM only), newest shown on the bottom lines. **\*** opens the
+**full-screen inbox** (modal: digit keys cannot change the
+frequency there; on the APRS main screen digits incl. 6 stay
+frequency entry as in FM): `INBOX 03/16`, From, full text;
+UP = newer, DOWN = older (held repeats), EXIT/\* back.
+**MENU** replies to the sender, **#** composes a new message
+(dest editor, then message editor, full multi-tap keyboard;
+MENU commits each stage and the final commit sends at once,
+EXIT at any stage cancels and restores the original
+dest/message). Opening the inbox marks all read, and a message
+arriving while it is open counts as read; if all 16 slots are
+unread, a new numbered message gets `rejNN` (not stored, no
+alert) like the K1/D75, unnumbered is ignored; otherwise the
+oldest read message is overwritten. A duplicate copy is acked
+again without alert or a second slot. RX/auto-ack/retry keep
+running while the inbox or an editor is open.
 
 - Own/Dest edit as one `CALL-SSID` line (key 1 types `-`; no dash or
   `-0` is SSID 0; SSID 0-15). Invalid input keeps the editor open and
@@ -145,19 +151,37 @@ spectrum/bandscope off, screenshot on
 (`ENABLE_FEAT_F4HWN_SCREENSHOT=1`, K5Viewer screen mirror over
 UART; UART on for CHIRP/k5prog/viewer).
 
-Sizes (default build): flash text 61176 + data 16 = 61192 of 61439
-(web-flasher limit; 247 free), packed 61210; RAM data+bss 6744 of
-16384 (screenshot frame buffers). Flash trades for APRS +
-Broadcast FM + screenshot: audio/mic bar, RSSI bar, 1750 Hz tone
-burst, display invert, flashlight, copy channel to VFO, RX/TX
-timer, VOX, AM-fix, sleep, resume-state, small-bold font, scan
-ranges, the ham scanner (`ENABLE_SCANNER=0`; broadcast FM
-auto-scan kept) and the SetNFM narrower-bandwidth menu
+Sizes (default build): flash text 57712 + data 16 = 57728,
+packed 57746 of 61439 (web-flasher limit; 3693 free);
+RAM data+bss 7512 of 16384 (screenshot frame buffers).
+Flash trades for APRS + Broadcast FM + screenshot: audio/mic
+bar, RSSI bar, 1750 Hz tone burst, display invert, flashlight,
+copy channel to VFO, RX/TX timer, VOX, AM-fix, sleep,
+resume-state, small-bold font, scan ranges, and the SetNFM
+narrower-bandwidth menu
 (`ENABLE_FEAT_F4HWN_NARROWER=0`, traded for the four-line APRS
 bottom layout; a previously stored SetNFM value
 still applies, the W/N bandwidth toggle still works) compiled
 out. The dead SetInv/MicBar/VOX menu entries (features already
 traded, they only showed NA) are gone from the menu list.
+
+**Ham scanner removed 2026-12-17** (Fei's cut to fund the
+full-screen inbox; it freed ~4.1 KB, far more than the earlier
+700-1000 B toggle estimate, because the scan branches, menus,
+status/main-screen icons and BK4819 hardware-scan helpers went
+with it): channel/frequency scan, scan lists (ScAdd1-3, SList,
+SList1-3, ScnRev menus and the scan-list icons), CTCSS/DCS scan
+and the frequency scanner are gone. Broadcast FM seek/auto-scan
+is untouched (`*` / `F+*` on the broadcast screen, FM and APRS
+modes). Old scan keys are inert (error beep): long `*`, `F+*`,
+`F+4`/long-4, long-5, `*` in the RxCTCS/RxDCS menus. The SCAN
+side-key option is gone from the side-key menus; a key already
+assigned SCAN in EEPROM does broadcast FM scan on the FM screen
+and nothing elsewhere. Scan settings/attributes already in
+EEPROM (scan lists, resume mode, per-channel scanlist bits) are
+kept as stored for CHIRP compatibility but no longer do
+anything. Manual channel/frequency stepping (UP/DOWN, digits)
+is unchanged.
 
 ## Test plan vs TH-D75
 
@@ -189,7 +213,9 @@ traded, they only showed NA) are gone from the menu list.
 
 ## Limitations
 
-- No voice/dual-watch/scan/VOX/power-save while in APRS mode.
+- No voice/dual-watch/VOX/power-save while in APRS mode.
+- No ham scanner/channel scan/scan lists/CTCSS-DCS scan at all
+  (removed 2026-12-17, above); broadcast FM scan remains.
 - Inbox is 16 messages, RAM only (empty at boot).
 - No AM/USB modes; no contrast menu, wide RX, squelch-sensitive
   option, or DTMF live decoder (traded for the inbox; AM/USB

@@ -17,11 +17,9 @@
 #include <string.h>
 #include <stdio.h>   // NULL
 
-#include "app/chFrScanner.h"
 #ifdef ENABLE_FMRADIO
     #include "app/fm.h"
 #endif
-#include "app/scanner.h"
 #include "bsp/dp32g030/gpio.h"
 #include "audio.h"
 #include "driver/bk4819.h"
@@ -241,12 +239,6 @@ void DTMF_HandleRequest(void)
 
     if (!gDTMF_RX_pending)
         return;   // nothing new received
-
-    if (gScanStateDir != SCAN_OFF || gCssBackgroundScan)
-    {   // we're busy scanning
-        DTMF_clear_RX();
-        return;
-    }
 
     if (!gRxVfo->DTMF_DECODING_ENABLE && !gSetting_KILLED)
     {   // D-DCD is disabled or we're alive

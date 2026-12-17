@@ -63,21 +63,13 @@ enum
 #ifdef ENABLE_VOICE
     MENU_VOICE,
 #endif
-    MENU_SC_REV,
     MENU_AUTOLK,
-    MENU_S_ADD1,
-    MENU_S_ADD2,
-    MENU_S_ADD3,
     MENU_STE,
     MENU_RP_STE,
     MENU_MIC,
     MENU_MIC_BAR,
     MENU_COMPAND,
     MENU_1_CALL,
-    MENU_S_LIST,
-    MENU_SLIST1,
-    MENU_SLIST2,
-    MENU_SLIST3,
 #ifdef ENABLE_ALARM
     MENU_AL_MOD,
 #endif

@@ -19,7 +19,6 @@
 #include "misc.h"
 
 #ifdef ENABLE_SCAN_RANGES
-#include "chFrScanner.h"
 #endif
 
 #include "driver/backlight.h"

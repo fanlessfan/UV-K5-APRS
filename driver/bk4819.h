@@ -53,15 +53,6 @@ enum BK4819_FilterBandwidth_t
 
 typedef enum BK4819_FilterBandwidth_t BK4819_FilterBandwidth_t;
 
-enum BK4819_CssScanResult_t
-{
-    BK4819_CSS_RESULT_NOT_FOUND = 0,
-    BK4819_CSS_RESULT_CTCSS,
-    BK4819_CSS_RESULT_CDCSS
-};
-
-typedef enum BK4819_CssScanResult_t BK4819_CssScanResult_t;
-
 // radio is asleep, not listening
 extern bool gRxIdleMode;
 
@@ -142,16 +133,6 @@ uint8_t  BK4819_GetGlitchIndicator(void);
 uint8_t  BK4819_GetExNoiceIndicator(void);
 uint16_t BK4819_GetVoiceAmplitudeOut(void);
 uint8_t  BK4819_GetAfTxRx(void);
-
-bool     BK4819_GetFrequencyScanResult(uint32_t *pFrequency);
-BK4819_CssScanResult_t BK4819_GetCxCSSScanResult(uint32_t *pCdcssFreq, uint16_t *pCtcssFreq);
-void     BK4819_DisableFrequencyScan(void);
-void     BK4819_EnableFrequencyScan(void);
-void     BK4819_SetScanFrequency(uint32_t Frequency);
-
-void     BK4819_Disable(void);
-
-void     BK4819_StopScan(void);
 
 uint8_t  BK4819_GetDTMF_5TONE_Code(void);
 

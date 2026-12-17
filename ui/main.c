@@ -17,7 +17,6 @@
 #include <string.h>
 #include <stdlib.h>  // abs()
 
-#include "app/chFrScanner.h"
 #ifdef ENABLE_APRS_MSG
     #include "app/aprsmsg.h"
 #endif
@@ -664,45 +663,6 @@ void UI_DisplayMain(void)
         if (activeTxVFO != vfo_num) // this is not active TX VFO
 #endif
         {
-#ifdef ENABLE_SCAN_RANGES
-            if(gScanRangeStart) {
-
-#ifdef ENABLE_FEAT_F4HWN
-                //if(IS_FREQ_CHANNEL(gEeprom.ScreenChannel[0]) && IS_FREQ_CHANNEL(gEeprom.ScreenChannel[1])) {
-                if(IS_FREQ_CHANNEL(gEeprom.ScreenChannel[activeTxVFO])) {
-
-                    uint8_t shift = 0;
-
-                    if (isMainOnly())
-                    {
-                        shift = 3;
-                    }
-
-                    UI_PrintString("ScnRng", 5, 0, line + shift, 8);
-                    sprintf(String, "%3u.%05u", gScanRangeStart / 100000, gScanRangeStart % 100000);
-                    UI_PrintStringSmallNormal(String, 56, 0, line + shift);
-                    sprintf(String, "%3u.%05u", gScanRangeStop / 100000, gScanRangeStop % 100000);
-                    UI_PrintStringSmallNormal(String, 56, 0, line + shift + 1);
-
-                    if (!isMainOnly())
-                        continue;
-                }
-                else
-                {
-                    gScanRangeStart = 0;
-                }
-#else
-                UI_PrintString("ScnRng", 5, 0, line, 8);
-                sprintf(String, "%3u.%05u", gScanRangeStart / 100000, gScanRangeStart % 100000);
-                UI_PrintStringSmallNormal(String, 56, 0, line);
-                sprintf(String, "%3u.%05u", gScanRangeStop / 100000, gScanRangeStop % 100000);
-                UI_PrintStringSmallNormal(String, 56, 0, line + 1);
-                continue;
-#endif
-            }
-#endif
-
-
             if (gDTMF_InputMode
 #ifdef ENABLE_DTMF_CALLING
                 || gDTMF_CallState != DTMF_CALL_STATE_NONE || gDTMF_IsTx
@@ -927,53 +887,10 @@ void UI_DisplayMain(void)
             if (IS_MR_CHANNEL(gEeprom.ScreenChannel[vfo_num]))
             {   // it's a channel
 
-                #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
-                    if(gEeprom.MENU_LOCK == false) {
-                #endif
-                uint8_t countList = 0;
-                uint8_t shiftList = 0;
+                /* Scan-list assignment icons removed with ham scanner. */
+#ifndef ENABLE_BIG_FREQ
                 const ChannelAttributes_t att = gMR_ChannelAttributes[gEeprom.ScreenChannel[vfo_num]];
-
-                if(gMR_ChannelExclude[gEeprom.ScreenChannel[vfo_num]] == false)
-                {
-                    // show the scan list assigment symbols
-
-                    countList = att.scanlist1 + att.scanlist2 + att.scanlist3;
-
-                    if(countList == 0)
-                    {
-                        memcpy(p_line0 + 127 - (1 * 6), BITMAP_ScanList0, sizeof(BITMAP_ScanList0));
-                    }
-                    else
-                    {
-                        shiftList = countList;
-
-                        if (att.scanlist1)
-                        {
-                            memcpy(p_line0 + 127 - (shiftList * 6), BITMAP_ScanList1, sizeof(BITMAP_ScanList1));
-                            shiftList--;
-                        }
-                        if (att.scanlist2)
-                        {
-                            memcpy(p_line0 + 127 - (shiftList * 6), BITMAP_ScanList2, sizeof(BITMAP_ScanList2));
-                            shiftList--;
-                        }
-                        if (att.scanlist3)
-                        {
-                            memcpy(p_line0 + 127 - (shiftList * 6), BITMAP_ScanList3, sizeof(BITMAP_ScanList3));
-                        }
-                    }
-                }
-                else
-                {
-                    memcpy(p_line0 + 127 - (1 * 6), BITMAP_ScanListE, sizeof(BITMAP_ScanListE));
-                }
-
-                #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
-                {
-                    }
-                }
-                #endif
+#endif
 
                 // compander symbol
 #ifndef ENABLE_BIG_FREQ
