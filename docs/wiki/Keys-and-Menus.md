@@ -25,7 +25,7 @@ Multi-tap: quick repeat cycles letters (2,2,2 = A,B,C), hold = digit, `*` ABC/ab
 `*` seek, `F+*` or hold `*` auto-scan, UP/DOWN tune, EXIT/F+0 off.
 
 ## Menus
-ApOwn, ApDst, ApPath, ApLvl, ApTwst, ApNum, ApMsg after Mode. SysInf: author/version, battery, edition, git build ID. Side keys F1Shrt/F1Long/F2Shrt/F2Long assignable incl. FLASH LIGHT (OFF→ON→BLINK→SOS) and APRS MSG.
+ApOwn, ApDst, ApPath, ApLvl, ApTwst, ApNum, ApMsg after Mode. SysInf: UV-K5-APRS v1.0, battery, F4HWN v4.3 base, git build ID. Side keys F1Shrt/F1Long/F2Shrt/F2Long assignable incl. FLASH LIGHT (OFF→ON→BLINK→SOS) and APRS MSG.
 
 ## LEDs
 Red solid = TX. Green = receiving frame (real carrier). Slow red flash = unread message. White = flashlight/bootloader.

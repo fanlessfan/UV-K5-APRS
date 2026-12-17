@@ -87,7 +87,7 @@ personal agent — design, implementation, host tests).
 - **Flashlight restored** — assign FLASH LIGHT to a side key
   (F1Shrt/F1Long/F2Shrt/F2Long); each press cycles
   OFF → ON → BLINK → SOS → OFF, in FM, APRS, broadcast and inbox.
-- **SysInf** menu shows author/version, battery, edition, and
+- **SysInf** menu shows UV-K5-APRS v1.0, battery, F4HWN v4.3 base credit, and
   the git **build ID** (short commit hash) — quote it in bug
   reports.
 
