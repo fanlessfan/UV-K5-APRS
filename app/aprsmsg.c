@@ -1294,9 +1294,21 @@ static void am_start_send(am_state_t *s)
  * hard-unmutes/mutes (REG_50) at full gain, which is clean
  * on this hardware. This version therefore does exactly
  * that: no ramps, amp off for all switching, broadcast
- * hard-muted via BK1080_Mute as stock does. If clipping
- * persists, the remaining variable is the hard REG_50
- * unmute at VOLUME_GAIN peak itself.
+ * hard-muted via BK1080_Mute as stock does. Fei 2026-12-16:
+ * screen OK, tones still clip. Remaining APRS-vs-FM
+ * differences: REG_48 zeroed by the arm and preset here,
+ * FSK engine state, AF/compander state, and the hard
+ * REG_50 unmute at full VOLUME_GAIN peak into a 400-600 Hz
+ * tone (speaker/amp saturation). Audit: after amp-on the
+ * only writes are ExitTxMute/EnterTxMute, exactly as
+ * stock; am_rx_arm writes run at REG_48 gains zero. So
+ * this iteration keeps stock switching and drops the peak
+ * clearly (REG_48 volume -16 steps, REG_70 tone gain
+ * 28 -> 14, both set while amp off) to falsify saturation
+ * vs switching transient: clean at lower peak = saturation,
+ * tune back up; still clipping = transient, peak innocent.
+ * Note stock SetEOT writes REG_70 gain 1 before PlayTone,
+ * but PlayTone overwrites it with 28, so FM also runs 28.
  * No TX: PA never enabled. Called from
  * UI_MAIN_TimeSlice500ms, which owns sequence timing/LED. */
 void APP_AprsEotTone(uint16_t freq)
@@ -1310,12 +1322,16 @@ void APP_AprsEotTone(uint16_t freq)
 #endif
     AUDIO_AudioPathOff();
     SYSTEM_DelayMs(20);
-    /* FM receive gains, set while amp off (stock never has to:
-     * FM idle already carries them). */
+    /* Reduced peak (see above), set while amp off: volume
+     * 16 steps below the FM receive gain. */
+    uint8_t vol = gEeprom.VOLUME_GAIN > 16u ?
+        (uint8_t)(gEeprom.VOLUME_GAIN - 16u) : 0u;
     BK4819_WriteRegister(BK4819_REG_48, (uint16_t)(
-        (11u << 12) | ((uint16_t)gEeprom.VOLUME_GAIN << 4) |
-        gEeprom.DAC_GAIN));
+        (11u << 12) | ((uint16_t)vol << 4) | gEeprom.DAC_GAIN));
     BK4819_PlayTone(freq, true);   /* mute, AF beep, REG_70 gain 28 */
+    /* Halve tone-generator gain too, still amp off/muted. */
+    BK4819_WriteRegister(BK4819_REG_70, BK4819_REG_70_ENABLE_TONE1 |
+        (14u << BK4819_REG_70_SHIFT_TONE1_TUNING_GAIN));
     SYSTEM_DelayMs(2);
     AUDIO_AudioPathOn();
     SYSTEM_DelayMs(60);            /* stock muted settle */

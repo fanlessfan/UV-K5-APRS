@@ -160,7 +160,8 @@ traded, they only showed NA) are gone from the menu list.
 3. D75 sends a numbered message to Own: with SetEOT = 3 the K5
    runs the SetEOT sequence (400/400/500/600 Hz beeps + green LED
    blink; new message only, not ACK/retransmit copy; SetEOT = 0
-   stays silent), inbox shows it, red auto-ack burst, D75 stops
+   stays silent; APRS tones run at reduced peak vs FM EOT while
+   clipping is investigated), inbox shows it, red auto-ack burst, D75 stops
    retrying.
 4. D75 off: K5 retries at 30 s intervals, four transmissions max,
    then `no ack`. Keys responsive throughout except the ~1 s TX;
