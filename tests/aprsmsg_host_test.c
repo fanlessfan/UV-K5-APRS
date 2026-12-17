@@ -362,6 +362,24 @@ int main(void)
     CHECK(!am_led_red(false, false, true, 1999));
     CHECK(am_led_red(false, false, true, 2000));    /* next period */
     CHECK(!am_led_red(false, false, false, 0));     /* all read */
+
+    /* Green LED: carrier-qualified RX hold or EOT blink phase
+     * only. Phase: EOT step writes counter&1 for counter 0..8
+     * then increments, so on = counter 2,4,6,8; 0/9 off;
+     * SetEOT 0/1 never blinks; blink state must be 2. */
+    CHECK(!am_led_green(false, false));
+    CHECK(am_led_green(true, false));
+    CHECK(am_led_green(false, true));
+    CHECK(!am_eot_green_phase(3, 2, 0));
+    CHECK(!am_eot_green_phase(3, 2, 1));
+    CHECK(am_eot_green_phase(3, 2, 2));
+    CHECK(!am_eot_green_phase(3, 2, 3));
+    CHECK(am_eot_green_phase(2, 2, 8));
+    CHECK(!am_eot_green_phase(3, 2, 9));
+    CHECK(!am_eot_green_phase(1, 2, 2));   /* beep only */
+    CHECK(!am_eot_green_phase(0, 2, 2));   /* off */
+    CHECK(!am_eot_green_phase(3, 1, 2));   /* still receiving */
+    CHECK(!am_eot_green_phase(3, 0, 2));
     {
         am_inbox_t b2; memset(&b2, 0, sizeof(b2));
         CHECK(!am_inbox_any_unread(&b2));

@@ -524,6 +524,25 @@ bool UI_MAIN_EotStep500ms(void)
 #else
     const bool aprsActive = false;
 #endif
+    /* Green must never latch (Fei 2026-12-17: green on, nothing
+     * received): a queued sequence whose gate closes -- SetEOT
+     * turned off, MENU opened or new RX/TX in FM -- used to pause
+     * mid-blink with green on indefinitely, and the end branch
+     * never wrote green off. Cancel + green off instead. In APRS
+     * mode am_step owns the green GPIO (arbitration + resync);
+     * this step only advances the phase counter there. */
+    if (RxBlinkLed == 2 &&
+        (gSetting_set_eot == 0 ||
+         (!aprsActive &&
+          (gScreenToDisplay != DISPLAY_MAIN || FUNCTION_IsRx() ||
+           gCurrentFunction == FUNCTION_TRANSMIT))))
+    {
+        RxBlinkLed = 0;
+        RxBlinkLedCounter = 0;
+        if (!aprsActive)
+            BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+        return false;
+    }
     if (gSetting_set_eot > 0 && RxBlinkLed == 2 &&
         (aprsActive ||
          (gScreenToDisplay == DISPLAY_MAIN && !FUNCTION_IsRx())))
@@ -531,8 +550,9 @@ bool UI_MAIN_EotStep500ms(void)
         if (RxBlinkLedCounter <= 8)
         {
             /* SetEOT 1 = beep, 2 = LED, 3 = both (clamped 0-3):
-             * LED on odd steps, off on even; beep on odd steps. */
-            if (gSetting_set_eot > 1)
+             * LED on odd steps, off on even; beep on odd steps.
+             * APRS: am_step drives green from the phase. */
+            if (gSetting_set_eot > 1 && !aprsActive)
                 BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN,
                                      RxBlinkLedCounter & 1);
             if ((RxBlinkLedCounter & 1) && (gSetting_set_eot & 1))
@@ -556,6 +576,8 @@ bool UI_MAIN_EotStep500ms(void)
         else
         {
             RxBlinkLed = 0;
+            if (!aprsActive)
+                BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
         }
         return true;
     }

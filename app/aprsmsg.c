@@ -17,7 +17,9 @@
  * at most once a minute and auto-acks are rate limited to one per 10 s
  * (deferred, not dropped). Own frames heard back are ignored. Invalid
  * or incomplete profile never transmits. LEDs: red solid = TX, green
- * = RX frame reception, red slow flash (200 ms / 2 s) = unread inbox
+ * = carrier-qualified RX capture or SetEOT blink phase only (noise
+ * sync alone never lights it; am_step arbitrates + resyncs both
+ * LEDs), red slow flash (200 ms / 2 s) = unread inbox
  * message (Fei 2026-12-17, superseding red=TX-only); TX and green
  * override the flash, and the flash stops when all messages are read.
  *
@@ -590,6 +592,26 @@ static bool am_led_red(bool tx, bool green, bool unread, uint32_t now)
     return (now % AM_LED_FLASH_PERIOD_MS) < AM_LED_FLASH_ON_MS;
 }
 
+/* Green LED arbitration (Fei 2026-12-17: green on with nothing
+ * received). Green means carrier-qualified FSK capture (debounced
+ * hold in am_step) or the SetEOT blink on-phase, nothing else.
+ * am_step is the only green writer in APRS mode and re-drives it
+ * on change plus every ~1 s, so no other path (EOT step, TX
+ * teardown, squelch IRQ) can latch it on. Pure/host-tested.
+ * EOT phase: UI_MAIN_EotStep500ms writes counter&1 for counter
+ * 0..8 then increments, so the on-phase is counter 2,4,6,8 after
+ * a step; counter 0 (not started) and 9 (done) are off. */
+static bool am_eot_green_phase(uint8_t setEot, int8_t blinkLed,
+                               int8_t counter)
+{
+    return setEot > 1u && blinkLed == 2 && counter >= 2 &&
+           counter <= 8 && !(counter & 1);
+}
+static bool am_led_green(bool rxHold, bool eotPhase)
+{
+    return rxHold || eotPhase;
+}
+
 static bool am_addressee_is_us(const am_profile_t *p, const uint8_t *a)
 {
     uint8_t n = 0;
@@ -887,6 +909,15 @@ static void am_send_byte(am_tx_t *t, uint8_t v, bool stuff)
 
 static void am_rx_stop(void);
 static bool am_active;
+/* LED state, declared here so TX teardown / RX stop / APRS exit
+ * (which write the GPIOs off directly) can keep am_step's
+ * arbitration bookkeeping in sync. */
+static uint8_t am_greenHold, am_busySlots;
+static bool am_greenOn;        /* last green state am_step drove */
+static uint8_t am_greenResync; /* steps until forced re-drive */
+static bool am_redOn;          /* last red state we drove */
+static uint8_t am_redResync;   /* steps until forced re-drive */
+static uint32_t am_captureSince; /* capture start, for the cap */
 
 /* One frame on the air on the TX VFO, then back to RX. Caller checked
  * the profile is complete and TX is allowed. Returns false on abort.
@@ -1036,6 +1067,8 @@ static void am_rx_stop(void)
     BK4819_WriteRegister(BK4819_REG_58, 0);
     BK4819_WriteRegister(BK4819_REG_70, 0);
     BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+    am_greenOn = false;
+    am_greenHold = am_busySlots = 0;
 }
 
 /* Drain FIFO words into HDLC. Returns frame length when a good UI
@@ -1805,9 +1838,7 @@ static bool am_pending;
 static int8_t am_pending_edit = -1;
 static bool am_pending_inbox;
 static ModulationMode_t am_prevMod = MODULATION_FM;
-static uint8_t am_greenHold, am_busySlots;
-static bool am_redOn;          /* last red state we drove */
-static uint8_t am_redResync;   /* steps until forced re-drive */
+
 
 static void am_redraw(void) { gUpdateDisplay = true; gUpdateStatus = true; }
 static void am_ensure_loaded(void)
@@ -1889,6 +1920,10 @@ static void am_enter(void)
     am_background = true;
     am_irq_latch = 0;
     am_s.capturing = false;
+    am_captureSince = 0;
+    am_greenHold = am_busySlots = 0;
+    am_greenOn = false;   /* am_force_rf/RADIO_SetupRegisters: off */
+    am_greenResync = 0;
     /* Broadcast playing in FM mode keeps playing in the
      * background on APRS entry; am_force_rf leaves BK1080 alone. */
     am_force_rf(true);
@@ -1911,6 +1946,9 @@ void APP_AprsExit(void)
     BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
     BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
     am_greenHold = am_busySlots = 0;
+    am_greenOn = false;
+    am_greenResync = 0;
+    am_captureSince = 0;
     am_redOn = false;   /* unread flash stops outside APRS mode */
     am_redResync = 0;
     gRxVfo->Modulation = am_prevMod;
@@ -1982,19 +2020,67 @@ static void am_step(bool txDefer)
         }
         am_rx_arm();
     }
-    /* green = RX only, debounced like the K1 */
-    if (busy) {
-        if (++am_busySlots >= 4u) {
-            if (!am_greenHold)
-                BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
-            am_greenHold = 30u;
+    /* Absolute capture cap: the 300 ms inactivity timeout above
+     * is refreshed by any FSK IRQ, and open-squelch noise can
+     * sync the engine (flag-run pattern in random demod output)
+     * then keep the FIFO interrupting indefinitely -- capturing
+     * never ends, busy never drops, green sticks on with nothing
+     * received (Fei 2026-12-17), and TX deferral sticks with it.
+     * A real frame is bounded by the 240-byte engine FIFO
+     * (~1.6 s at 1200 baud), so 2.5 s of continuous capture is
+     * noise: drain, re-arm, start over. */
+    if (s->capturing) {
+        if (!am_captureSince)
+            am_captureSince = am_now_ms() | 1u;
+        else if ((int32_t)(am_now_ms() - am_captureSince) > 2500) {
+            s->capturing = false;
+            am_captureSince = 0;
+            busy = false;
+            uint16_t done3 = am_rx_drain(&s->hdlc, 8);
+            if (done3) {
+                am_rx_t r;
+                am_parse_frame(&s->p, s->hdlc.buf, done3, &r);
+                am_on_rx(s, &r);
+            }
+            am_rx_arm();
         }
     } else {
+        am_captureSince = 0;
+    }
+    /* Green = actual RX only, debounced like the K1, and
+     * carrier-qualified: capture alone is not reception (noise
+     * sync above), so require the stock squelch-open flag
+     * (g_SquelchLost, set by the squelch IRQ even in APRS; the
+     * same flag that gates the antenna icon). A weak frame below
+     * squelch threshold still decodes/acks, it just does not
+     * light green. Hold ~300 ms past carrier/capture end. */
+    if (busy && g_SquelchLost) {
+        if (++am_busySlots >= 4u)
+            am_greenHold = 30u;
+    } else {
         am_busySlots = 0;
-        if (am_greenHold && !--am_greenHold)
-            BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+        if (am_greenHold)
+            am_greenHold--;
     }
     am_house(s, busy || txDefer);
+    /* Green arbitration: am_step is the only green writer in
+     * APRS mode (EOT step no longer writes the GPIO here; it
+     * only advances the phase). Write on change plus forced
+     * re-drive every ~1 s, same latch guard as red below: any
+     * green-on from outside (squelch IRQ race on mode entry,
+     * EOT/FM leftovers) is bounded to 1 s. After am_house so a
+     * TX burst in this step (green off in teardown) is final. */
+    bool wantGreen = am_led_green(
+        am_greenHold != 0,
+        am_eot_green_phase(gSetting_set_eot, RxBlinkLed,
+                           RxBlinkLedCounter));
+    if (wantGreen != am_greenOn || !am_greenResync) {
+        BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, wantGreen);
+        am_greenOn = wantGreen;
+        am_greenResync = 100u;   /* 100 steps x 10 ms */
+    } else {
+        am_greenResync--;
+    }
     /* Red LED: TX solid / unread slow flash / off (am_led_red).
      * Driven from here every 10 ms (background task and modal
      * loops both call am_step), after am_house so a TX burst in
@@ -2007,7 +2093,7 @@ static void am_step(bool txDefer)
     {
         bool want = am_led_red(
             gCurrentFunction == FUNCTION_TRANSMIT,
-            am_greenHold != 0 || RxBlinkLed == 2,
+            wantGreen,
             am_inbox_any_unread(&s->inbox), am_now_ms());
         if (want != am_redOn || !am_redResync) {
             BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, want);
