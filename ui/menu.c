@@ -989,7 +989,12 @@ void UI_DisplayMenu(void)
 
         case MENU_VOL:
 #ifdef ENABLE_FEAT_F4HWN
-            strcpy(String, "UV-K5\nAPRS v1.0");
+            /* 4 lines forces the small font in the generic
+             * renderer; value pane is x 50..127 (77 px), small
+             * font is 7 px/char, so every line must be <= 11
+             * chars. Big-font "APRS v1.0" and small-font Edition
+             * "F4HWN v4.3 base" (105 px) both overflowed. */
+            strcpy(String, "K5-APRS\nv1.0\n\nF4HWN base");
 #else
             sprintf(String, "%u.%02uV\n%u%%",
                 gBatteryVoltageAverage / 100, gBatteryVoltageAverage % 100,
@@ -1210,16 +1215,13 @@ void UI_DisplayMenu(void)
 
                 /* FRAME_LINES is 7 (pages 0..6; hardware status
                  * line is separate), so everything must fit in
-                 * lines 0..6: battery 0, UV-K5/APRS v1.0 big text
-                 * 1..4, Edition 5, BuildId 6. Drawing BuildId
-                 * at line 7 wrote past gFrameBuffer and never
-                 * reached the LCD. */
-                UI_PrintStringSmallNormal(edit, 54, 127, 0);
-
-                #ifdef ENABLE_FEAT_F4HWN
-                    UI_PrintStringSmallNormal(Edition, 54, 127, 5);
-                #endif
-                UI_PrintStringSmallNormal(BuildId, 54, 127, 6);
+                 * lines 0..6: battery 0, small-font String lines
+                 * 1..4 (K5-APRS / v1.0 / blank / F4HWN base),
+                 * blank 5, BuildId 6. Drawing BuildId at line 7
+                 * wrote past gFrameBuffer and never reached the
+                 * LCD. */
+                UI_PrintStringSmallNormal(edit, 50, 127, 0);
+                UI_PrintStringSmallNormal(BuildId, 50, 127, 6);
 
                 y = 1;
             }

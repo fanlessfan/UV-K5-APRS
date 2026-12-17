@@ -121,14 +121,13 @@ void UI_DisplayWelcome(void)
         UI_PrintString(WelcomeString1, 0, 127, 2, 10);
 
 #ifdef ENABLE_FEAT_F4HWN
-        UI_PrintStringSmallNormal(Version, 0, 128, 4);
-
-        UI_DrawLineBuffer(gFrameBuffer, 0, 31, 127, 31, 1); // Be ware, status zone = 8 lines, the rest = 56 ->total 64
-
-        for (uint8_t i = 18; i < 110; i++)
-        {
-            gFrameBuffer[4][i] ^= 0xFF;
-        }
+        /* Normal (non-inverted) branding, small font (7 px/char):
+         * "K5-APRS" 49 px, "v1.0" 28 px, Edition
+         * "F4HWN v4.3 base" 105 px -- all fit the 128 px width
+         * centered. The old inverted band (x 18..109) was
+         * narrower than the version text and overflowed. */
+        UI_PrintStringSmallNormal("K5-APRS", 0, 127, 4);
+        UI_PrintStringSmallNormal("v1.0", 0, 127, 5);
 
         sprintf(WelcomeString3, "%s", Edition);
         UI_PrintStringSmallNormal(WelcomeString3, 0, 127, 6);
